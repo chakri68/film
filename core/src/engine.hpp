@@ -2,11 +2,24 @@
 #include <functional>
 
 #include "profiles.hpp"
+#include "scene.hpp"
 
 namespace darkroom {
 enum class Display { Optimised, Proof };
 
 double transmission(double density);  // 10^-density
+
+// Dye amounts to encoded display RGB, sampled from the spectral print model on a grid.
+struct PrintTransform {
+  int n = 0;
+  Vec3 low{}, scale{};
+  std::vector<float> grid;  // n^3 x 3
+  void apply(const float* dyes, float* rgb) const;
+};
+struct LayerFit {
+  Mat matrix{};  // unadapted XYZ (diffuser Y = 1) to layer exposure
+  double rmsStops = 0, worstStops = 0;
+};
 
 // Spectral point pipeline. No scatter or grain yet.
 class Engine {
@@ -20,6 +33,11 @@ class Engine {
   double negativeDensity(const Vec3& dyes, int channel) const;  // peak-of-dye readout, base included
   Vec3 printXYZ(const Vec3& dyes, double evOffset, const Vec3& cmyOffset) const;  // D50, diffuser Y = 1
   Vec3 display(const Vec3& xyz, Display mode) const;  // encoded sRGB, 0-1
+  // The same before clamping; out-of-range values continue smoothly so they can be interpolated.
+  Vec3 displayUnclamped(const Vec3& xyz, Display mode) const;
+  PrintTransform printTransform(double evOffset, const Vec3& cmyOffset, Display mode, const std::string& process, int n = 33) const;
+  const LayerFit& layerFit() const { return fit_; }
+  Vec balanceWhite() const;  // XYZ of the stock's balance illuminant, Y = 1
   const Calibration& calibration() const { return cal_; }
   const Profiles& profiles() const { return p_; }
 
@@ -27,6 +45,10 @@ class Engine {
   explicit Engine(Profiles p);
   Vec3 printAbsolute(const Vec3& dyes, double log10E, const Vec3& cmy) const;
   Vec3 reflect(const Vec3& paperDyes) const;
+  LayerFit fitLayers() const;
+  LayerFit fit_;
+  std::vector<double> paperTable_;  // transmission of each paper dye by amount and wavelength
+  double paperStep_ = 1;
   Profiles p_;
   Calibration cal_;
   Vec3 greyNorm_{}, paperNorm_{}, d50White_{};

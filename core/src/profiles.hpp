@@ -21,6 +21,8 @@ class Curve {
   double operator()(double x) const;
   double front() const { return y_.front(); }
   double back() const { return y_.back(); }
+  double start() const { return x_.front(); }
+  double end() const { return x_.back(); }
 
  private:
   std::vector<double> x_, y_, m_;
@@ -43,6 +45,7 @@ struct Profiles {
   Spectrum filmBase{}, paperBase{}, lamp{}, d50{};
   double balanceKelvin = 3200;
   std::array<double, 2> usableLogH{};
+  Vec3 coreSigmaUm{}, haloSigmaUm{}, haloShare{};
   std::map<std::string, Preset> presets;
   Curves paperCurves;
 };

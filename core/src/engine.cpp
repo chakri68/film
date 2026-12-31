@@ -8,20 +8,16 @@
 namespace darkroom {
 namespace {
 constexpr double kLn10 = 2.302585092994045684;
+constexpr int kPaperLevels = 1024;
 constexpr double kFloor = 1e-6;  // relative exposure floor before the logarithm
 
 using Mat3 = std::array<Vec3, 3>;
-Vec3 mul(const Mat3& m, const Vec3& v) {
-  Vec3 r{};
-  for (int i = 0; i < 3; ++i) r[i] = m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2];
-  return r;
-}
 Vec3 solve(Mat3 a, Vec3 b) {  // Gaussian elimination with pivoting
   for (int c = 0; c < 3; ++c) {
     int p = c;
     for (int r = c + 1; r < 3; ++r)
       if (std::abs(a[r][c]) > std::abs(a[p][c])) p = r;
-    if (std::abs(a[p][c]) < 1e-14) throw std::runtime_error("print calibration is singular");
+    if (std::abs(a[p][c]) < 1e-14) throw std::runtime_error("calibration equations are singular");
     std::swap(a[c], a[p]);
     std::swap(b[c], b[p]);
     for (int r = 0; r < 3; ++r) {
@@ -45,7 +41,7 @@ Spectrum blackbody(double kelvin) {
   return s;
 }
 double encode(double v) {
-  v = std::clamp(v, 0.0, 1.0);
+  if (v < 0) return 12.92 * v;
   return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055;
 }
 // Bradford-adapted D50 XYZ to linear sRGB (D65).
@@ -64,6 +60,71 @@ Engine::Engine(Profiles p) : p_(std::move(p)) {
   }
   yNorm_ = 1 / dot(p_.d50, p_.xyzbar[1]);
   for (int i = 0; i < 3; ++i) d50White_[i] = yNorm_ * dot(p_.d50, p_.xyzbar[i]);
+  double top = 0;
+  for (auto& c : p_.paperCurves) top = std::max(top, c.back());
+  paperStep_ = top / (kPaperLevels - 1);
+  paperTable_.resize(size_t(3) * kPaperLevels * kBands);
+  for (int c = 0; c < 3; ++c)
+    for (int k = 0; k < kPaperLevels; ++k)
+      for (int w = 0; w < kBands; ++w)
+        paperTable_[(size_t(c) * kPaperLevels + k) * kBands + w] = transmission(k * paperStep_ * p_.paperDye[c][w]);
+  fit_ = fitLayers();
+}
+Vec Engine::balanceWhite() const {
+  Spectrum s = blackbody(p_.balanceKelvin);
+  double y = dot(s, p_.xyzbar[1]);
+  return {dot(s, p_.xyzbar[0]) / y, 1, dot(s, p_.xyzbar[2]) / y};
+}
+// Least squares over smooth synthetic reflectances under several lights, weighted so that
+// every patch counts by its relative error, then scaled so the balance white is exact.
+LayerFit Engine::fitLayers() const {
+  std::vector<Spectrum> lights{blackbody(2400), blackbody(2856), blackbody(p_.balanceKelvin), blackbody(5000), p_.d50}, patches;
+  auto add = [&](auto f) {
+    Spectrum s{};
+    for (int i = 0; i < kBands; ++i) s[i] = f(380 + kStep * i);
+    patches.push_back(s);
+  };
+  add([](double) { return 0.5; });
+  for (double c = 420; c <= 700; c += 35)
+    for (double width : {35.0, 70.0}) {
+      add([=](double w) { return 0.08 + 0.7 * std::exp(-0.5 * std::pow((w - c) / width, 2)); });
+      add([=](double w) { return 0.78 - 0.6 * std::exp(-0.5 * std::pow((w - c) / width, 2)); });
+    }
+  for (double c = 460; c <= 640; c += 30) add([=](double w) { return 0.08 + 0.75 / (1 + std::exp(-(w - c) / 15)); });
+  const double yRef = dot(blackbody(p_.balanceKelvin), p_.xyzbar[1]);
+  std::vector<std::pair<Vec3, Vec3>> pairs;  // XYZ, layer exposure
+  for (auto& light : lights) {
+    const double y = dot(light, p_.xyzbar[1]);
+    for (auto& patch : patches) {
+      Spectrum s{};
+      for (int i = 0; i < kBands; ++i) s[i] = light[i] * patch[i] * yRef / y;
+      pairs.push_back({{dot(s, p_.xyzbar[0]) / yRef, dot(s, p_.xyzbar[1]) / yRef, dot(s, p_.xyzbar[2]) / yRef}, layerExposure(s)});
+    }
+  }
+  LayerFit f;
+  const Vec white = balanceWhite();
+  for (int row = 0; row < 3; ++row) {
+    Mat3 a{};
+    Vec3 b{};
+    for (auto& [x, h] : pairs)
+      for (int i = 0; i < 3; ++i) {
+        b[i] += x[i] / h[row];
+        for (int j = 0; j < 3; ++j) a[i][j] += x[i] * x[j] / (h[row] * h[row]);
+      }
+    f.matrix[row] = solve(a, b);
+    double got = f.matrix[row][0] * white[0] + f.matrix[row][1] * white[1] + f.matrix[row][2] * white[2];
+    for (double& v : f.matrix[row]) v *= 1 / 0.18 / got;
+  }
+  double sum = 0;
+  for (auto& [x, h] : pairs) {
+    Vec3 got = multiply(f.matrix, x);
+    for (int i = 0; i < 3; ++i) {
+      double e = std::abs(std::log2(std::max(got[i], 1e-6) / h[i]));
+      sum += e * e, f.worstStops = std::max(f.worstStops, e);
+    }
+  }
+  f.rmsStops = std::sqrt(sum / (3 * pairs.size()));
+  return f;
 }
 Engine::Engine(Profiles p, Calibration c) : Engine(std::move(p)) { cal_ = c; }
 
@@ -172,6 +233,11 @@ Calibration Engine::calibrate(const Profiles& profiles) {
 }
 
 Vec3 Engine::display(const Vec3& xyz, Display mode) const {
+  Vec3 rgb = displayUnclamped(xyz, mode);
+  for (double& v : rgb) v = std::clamp(v, 0.0, 1.0);
+  return rgb;
+}
+Vec3 Engine::displayUnclamped(const Vec3& xyz, Display mode) const {
   Vec3 v = xyz;
   if (mode == Display::Optimised) {
     // Black is removed by luminance, as light of the paper white's colour. Subtracting the
@@ -183,6 +249,74 @@ Vec3 Engine::display(const Vec3& xyz, Display mode) const {
   for (int i = 0; i < 3; ++i)
     rgb[i] = encode(kD50ToSrgb[i][0] * v[0] + kD50ToSrgb[i][1] * v[1] + kD50ToSrgb[i][2] * v[2]);
   return rgb;
+}
+
+PrintTransform Engine::printTransform(double ev, const Vec3& cmy, Display mode, const std::string& process, int n) const {
+  const Preset& preset = p_.presets.at(process);
+  PrintTransform t;
+  t.n = n;
+  t.grid.resize(size_t(n) * n * n * 3);
+  std::vector<double> film(size_t(3) * n * kBands);
+  for (int c = 0; c < 3; ++c) {
+    t.low[c] = preset.fogDye[c] + preset.curves[c].front();
+    const double span = preset.curves[c].back() - preset.curves[c].front();
+    t.scale[c] = (n - 1) / span;
+    for (int k = 0; k < n; ++k)
+      for (int w = 0; w < kBands; ++w) film[(size_t(c) * n + k) * kBands + w] = transmission((t.low[c] + span * k / (n - 1)) * p_.filmDye[c][w]);
+  }
+  Spectrum light{}, paper{};
+  for (int w = 0; w < kBands; ++w) {
+    double d = p_.filmBase[w];
+    for (int i = 0; i < 3; ++i) d += (cal_.filterCMY[i] + cmy[i]) * p_.filters[i][w];
+    light[w] = p_.lamp[w] * transmission(d) * kStep;
+    paper[w] = p_.d50[w] * transmission(p_.paperBase[w]) * yNorm_ * kStep;
+  }
+  const double log10E = cal_.exposureLog10 + ev * std::log10(2.0);
+  size_t at = 0;
+  for (int r = 0; r < n; ++r)
+    for (int g = 0; g < n; ++g)
+      for (int b = 0; b < n; ++b, at += 3) {
+        const double *fr = &film[size_t(r) * kBands], *fg = &film[(size_t(n) + g) * kBands], *fb = &film[(size_t(2) * n + b) * kBands];
+        double h[3]{};
+        for (int w = 0; w < kBands; ++w) {
+          const double v = light[w] * fr[w] * fg[w] * fb[w];
+          h[0] += v * p_.paperSens[0][w], h[1] += v * p_.paperSens[1][w], h[2] += v * p_.paperSens[2][w];
+        }
+        const double* lo[3];
+        double mix[3];
+        for (int c = 0; c < 3; ++c) {
+          double k = p_.paperCurves[c](log10E + std::log10(std::max(h[c] * paperNorm_[c], 1e-30))) / paperStep_;
+          int i = std::min(int(k), kPaperLevels - 2);
+          mix[c] = k - i;
+          lo[c] = &paperTable_[(size_t(c) * kPaperLevels + i) * kBands];
+        }
+        Vec3 xyz{};
+        for (int w = 0; w < kBands; ++w) {
+          double v = paper[w];
+          for (int c = 0; c < 3; ++c) v *= lo[c][w] + mix[c] * (lo[c][w + kBands] - lo[c][w]);
+          xyz[0] += v * p_.xyzbar[0][w], xyz[1] += v * p_.xyzbar[1][w], xyz[2] += v * p_.xyzbar[2][w];
+        }
+        const Vec3 rgb = displayUnclamped(xyz, mode);
+        for (int c = 0; c < 3; ++c) t.grid[at + c] = float(rgb[c]);
+      }
+  return t;
+}
+void PrintTransform::apply(const float* dyes, float* rgb) const {
+  int i[3];
+  float f[3];
+  for (int c = 0; c < 3; ++c) {
+    float v = std::clamp(float((dyes[c] - low[c]) * scale[c]), 0.f, float(n - 1));
+    i[c] = std::min(int(v), n - 2);
+    f[c] = v - i[c];
+  }
+  const float* p = &grid[((size_t(i[0]) * n + i[1]) * n + i[2]) * 3];
+  const size_t dr = size_t(n) * n * 3, dg = size_t(n) * 3;
+  for (int c = 0; c < 3; ++c, ++p) {
+    float a = p[0] + f[2] * (p[3] - p[0]), b = p[dg] + f[2] * (p[dg + 3] - p[dg]);
+    float d = p[dr] + f[2] * (p[dr + 3] - p[dr]), e = p[dr + dg] + f[2] * (p[dr + dg + 3] - p[dr + dg]);
+    a += f[1] * (b - a), d += f[1] * (e - d);
+    rgb[c] = std::clamp(a + f[0] * (d - a), 0.f, 1.f);
+  }
 }
 
 Json wedge(const Engine& e, const std::string& process) {

@@ -10,7 +10,7 @@ import json, math, pathlib, sys
 WL = list(range(380, 781, 5))
 
 # Tuned together so the printed wedge and the paper black stay close to neutral.
-BALANCE = (1.105, 0.705, 0.63, 0.34)  # film red, film blue gamma; paper cyan, yellow shoulder
+BALANCE = (0.965, 1.065, 0.59, 0.3075)  # film red, film blue gamma; paper cyan, yellow shoulder
 
 def r(x): return float(f"{x:.6g}")
 def bump(peak, left, right, amp=1.0):
@@ -41,8 +41,10 @@ stock = {
     "sensitivity": [add(bump(640, 32, 20)), add(bump(548, 26, 22)), add(bump(450, 30, 24))],
     "curves": {"normal": curves(0.55, 0.0), "push-one": curves(0.66, -0.12), "pull-one": curves(0.46, 0.08)},
     "usableLogH": [-1.5, 2.4],
-    "dye": [add(bump(690, 60, 60), bump(440, 40, 50, 0.10)),
-            add(bump(545, 38, 30), bump(430, 40, 40, 0.14)),
+    # Net absorption. Orange masking couplers are used up as cyan and magenta dye forms, so the
+    # negative lobes cancel (slightly overcorrect) those dyes' unwanted blue and green absorption.
+    "dye": [add(bump(690, 60, 60), bump(545, 30, 30, -0.16), bump(450, 45, 35, -0.05)),
+            add(bump(545, 38, 30), bump(460, 40, 24, -0.18)),
             add(bump(445, 40, 34))],
     "base": add(flat(0.07), bump(440, 60, 45, 0.68), bump(540, 30, 35, 0.30)),
     "scatter": {"coreSigmaUm": [4.0, 3.0, 2.5], "haloSigmaUm": [90.0, 60.0, 40.0], "haloShare": [0.035, 0.010, 0.002]},
@@ -80,7 +82,7 @@ provenance = {"schema": "provenance@1", "files": {
         A("/sensitivity", "relative, energy, linear", "Authored Gaussian lobes"),
         A("/curves", "log10 exposure relative to 18% grey; dye amount", "Authored toe-line-shoulder function", "artistic"),
         A("/usableLogH", "log10 exposure", "Read from the authored curves"),
-        A("/dye", "density per unit dye amount", "Authored lobes with secondary absorption"),
+        A("/dye", "density per unit dye amount", "Authored net lobes including loss of masking coupler"),
         A("/base", "density", "Authored base plus orange mask"),
         A("/scatter", "um; share of exposure", "Placeholder until Experiment 2"),
         A("/grain", "um; log-normal sigma", "Placeholder until Experiment 3")],

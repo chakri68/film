@@ -1,0 +1,43 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace darkroom {
+using Vec = std::array<double, 3>;
+using Mat = std::array<Vec, 3>;
+Mat multiply(const Mat& a, const Mat& b);
+Vec multiply(const Mat& a, const Vec& v);
+Mat inverse(const Mat& m);  // throws std::runtime_error when singular
+Mat adaptation(const Vec& fromWhite, const Vec& toWhite);  // Bradford
+
+// Upright scene-linear camera RGB. 1.0 in the brightest neutral channel is sensor white.
+struct Scene {
+  int width = 0, height = 0;
+  std::vector<float> rgb;      // 3 per pixel, signed, gain-mapped, not white balanced
+  std::vector<uint8_t> clip;   // bit c set when channel c rests on a clipped sample
+  Vec neutral{1, 1, 1};        // camera response to the as-shot white, brightest channel 1
+  Mat toXyz{};                 // camera RGB to XYZ, not adapted; neutral has Y = 1
+  double baselineEV = 0;
+  double umPerPixel() const;   // on a 36 x 24 mm gate, contain fit
+};
+// Approximate scene from a finished 8-bit sRGB picture (RGBA). The tone curve, colour changes and
+// clipping already baked into such a file cannot be undone; this only reverses the sRGB encoding.
+Scene sceneFromSrgb(const uint8_t* rgba, int width, int height);
+std::array<double, 2> gateMm(int width, int height);  // exposed width, height
+
+enum class Site : uint8_t { R, G, B };
+// Malvar-He-Cutler demosaicing with mirrored borders; plain averaging next to clipped samples.
+void demosaic(const std::vector<float>& mosaic, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa,
+              int width, int height, std::vector<float>& rgb, std::vector<uint8_t>& clip);
+
+// Estimated light for one clipped pixel, replacing the recorded camera RGB.
+struct Extension {
+  uint32_t pixel;
+  std::array<float, 3> rgb;
+};
+// Partly clipped channels follow the surviving ones and the colour of nearby unclipped light.
+// Fully clipped areas rise smoothly inward from their edge. Never lowers a value and never
+// raises one by more than capEV stops. Recorded data is left alone.
+std::vector<Extension> extendHighlights(const Scene& s, double capEV);
+}  // namespace darkroom

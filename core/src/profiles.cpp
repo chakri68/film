@@ -65,6 +65,13 @@ Profiles build(const Files& f) {
     p.filmBase = spectrum(at(kStock, "base"));
     p.balanceKelvin = at(kStock, "balance").at("kelvin").get<double>();
     p.usableLogH = at(kStock, "usableLogH").get<std::array<double, 2>>();
+    const Json& scatter = at(kStock, "scatter");
+    p.coreSigmaUm = vec3(scatter.at("coreSigmaUm"));
+    p.haloSigmaUm = vec3(scatter.at("haloSigmaUm"));
+    p.haloShare = vec3(scatter.at("haloShare"));
+    for (int i = 0; i < 3; ++i)
+      if (p.coreSigmaUm[i] < 0 || p.haloSigmaUm[i] < 0 || p.haloShare[i] < 0 || p.haloShare[i] > 1)
+        throw std::runtime_error("scatter radii must be positive and shares within 0 to 1");
     const Json& stockCurves = at(kStock, "curves");
     for (auto& [name, preset] : at(kDeveloper, "presets").items()) {
       where = std::string(kDeveloper) + " /presets/" + name;
@@ -73,6 +80,14 @@ Profiles build(const Files& f) {
       double fraction = preset.at("developFraction").get<double>();
       if (!(fraction > 0 && fraction <= 1)) throw std::runtime_error("developFraction must be in (0, 1]");
     }
+    // Masking gives dyes negative lobes; the whole negative must still never emit light.
+    where = std::string(kStock) + " /dye";
+    for (auto& [name, preset] : p.presets)
+      for (int w = 0; w < kBands; ++w) {
+        double least = p.filmBase[w];
+        for (int i = 0; i < 3; ++i) least += std::min(0.0, p.filmDye[i][w]) * (preset.fogDye[i] + preset.curves[i].back());
+        if (least < 0) throw std::runtime_error("density falls below zero at " + std::to_string(380 + 5 * w) + " nm for " + name);
+      }
     if (!p.presets.count("normal")) throw std::runtime_error("no normal preset");
     p.paperSens = spectra(at(kPaper, "sensitivity"));
     p.paperDye = spectra(at(kPaper, "dye"));

@@ -4,12 +4,10 @@
 
 #include <memory>
 
-#include "decoder.hpp"
-#include "engine.hpp"
+#include "darkroom.hpp"
 using namespace darkroom;
 namespace {
-std::unique_ptr<Engine> engine;
-Decoded decoded;
+std::unique_ptr<Darkroom> room;
 std::string text;
 template <class F>
 const char* guarded(F f) {
@@ -25,29 +23,44 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* dk_load_profiles(const char* json) {
   return guarded([&] {
     Files f = Json::parse(json).get<Files>();
-    engine = std::make_unique<Engine>(loadProfiles(f, true), calibrationFromJson(f.at("print-calibration.json")));
+    room = std::make_unique<Darkroom>(Engine(loadProfiles(f, true), calibrationFromJson(f.at("print-calibration.json"))));
     return Json{{"ok", true}};
   });
 }
 EMSCRIPTEN_KEEPALIVE const char* dk_wedge(const char* process) {
   return guarded([&] {
-    if (!engine) throw std::runtime_error("Profiles are not loaded.");
-    return Json{{"ok", true}, {"rows", wedge(*engine, process)}};
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    return Json{{"ok", true}, {"rows", wedge(room->engine(), process)}};
   });
 }
-EMSCRIPTEN_KEEPALIVE const char* dk_decode(const uint8_t* data, size_t size) {
+EMSCRIPTEN_KEEPALIVE const char* dk_open(const uint8_t* data, size_t size) {
   return guarded([&] {
-    decoded = decodeRaw(data, size);
-    return decoded.manifest;
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    return room->open(data, size);
   });
 }
-EMSCRIPTEN_KEEPALIVE const uint8_t* dk_preview() { return decoded.preview.data(); }
-EMSCRIPTEN_KEEPALIVE int dk_preview_width() { return decoded.previewWidth; }
-EMSCRIPTEN_KEEPALIVE int dk_preview_height() { return decoded.previewHeight; }
+EMSCRIPTEN_KEEPALIVE const char* dk_open_picture(const uint8_t* rgba, int width, int height) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    return room->openPicture(rgba, width, height);
+  });
+}
+EMSCRIPTEN_KEEPALIVE const char* dk_render(const char* recipe, int longEdge, int draft) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    Json r = room->render(Json::parse(recipe), longEdge, draft != 0);
+    r["ok"] = true;
+    return r;
+  });
+}
+EMSCRIPTEN_KEEPALIVE const uint8_t* dk_pixels() { return room->pixels().data(); }
+EMSCRIPTEN_KEEPALIVE const uint8_t* dk_reference() { return room->decoded().preview.data(); }
+EMSCRIPTEN_KEEPALIVE int dk_reference_width() { return room->decoded().previewWidth; }
+EMSCRIPTEN_KEEPALIVE int dk_reference_height() { return room->decoded().previewHeight; }
 EMSCRIPTEN_KEEPALIVE const char* dk_frame(int width, int height) {
   return guarded([&] {
-    if (!engine) throw std::runtime_error("Profiles are not loaded.");
-    FrameStats s = renderSyntheticFrame(*engine, width, height);
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    FrameStats s = renderSyntheticFrame(room->engine(), width, height);
     return Json{{"ok", true}, {"seconds", s.seconds}, {"bufferBytes", s.bufferBytes}, {"checksum", s.checksum}};
   });
 }

@@ -22,40 +22,7 @@ double encode(double v) {
 }
 std::string text(const char* s, size_t cap) { return std::string(s, strnlen(s, cap)); }
 
-using Vec = std::array<double, 3>;
-using Mat = std::array<Vec, 3>;
-Mat multiply(const Mat& a, const Mat& b) {
-  Mat r{};
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j)
-      for (int k = 0; k < 3; ++k) r[i][j] += a[i][k] * b[k][j];
-  return r;
-}
-Vec multiply(const Mat& a, const Vec& v) {
-  Vec r{};
-  for (int i = 0; i < 3; ++i) r[i] = a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2];
-  return r;
-}
-Mat inverse(const Mat& m) {
-  auto cof = [&](int r, int c) {
-    int a = (r + 1) % 3, b = (r + 2) % 3, x = (c + 1) % 3, y = (c + 2) % 3;
-    return m[a][x] * m[b][y] - m[a][y] * m[b][x];
-  };
-  double det = m[0][0] * cof(0, 0) + m[0][1] * cof(0, 1) + m[0][2] * cof(0, 2);
-  if (std::abs(det) < 1e-12) throw Failure("The camera colour matrix cannot be inverted.");
-  Mat r{};
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) r[j][i] = cof(i, j) / det;
-  return r;
-}
 const Vec kD50{0.96422, 1.0, 0.82521};
-Mat adaptToD50(const Vec& white) {  // Bradford
-  const Mat b{{{0.8951, 0.2664, -0.1614}, {-0.7502, 1.7135, 0.0367}, {0.0389, -0.0685, 1.0296}}};
-  Vec from = multiply(b, white), to = multiply(b, kD50);
-  Mat scale{};
-  for (int i = 0; i < 3; ++i) scale[i][i] = to[i] / from[i];
-  return multiply(inverse(b), multiply(scale, b));
-}
 double kelvinOf(const Vec& xyz) {  // McCamy
   double s = xyz[0] + xyz[1] + xyz[2], x = xyz[0] / s, y = xyz[1] / s, n = (x - 0.3320) / (0.1858 - y);
   return std::clamp(((449 * n + 3525) * n + 6823.3) * n + 5520.33, 1500.0, 25000.0);
@@ -116,7 +83,7 @@ GainMap readGainMap(const uint8_t* d, size_t n) {
   return g;
 }
 
-void decode(const uint8_t* data, size_t size, Decoded& out) {
+void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
   auto lr = std::make_unique<LibRaw>();
   json& m = out.manifest;
   bool damaged = false;
@@ -227,7 +194,7 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
   const bool colour = !known.empty();
   // Camera to XYZ (D50) following the DNG colour model: find the white that the neutral implies,
   // blending the two matrices by inverse temperature, then adapt that white to D50.
-  Mat toXyz{};
+  Mat toXyz{}, raw2xyz{};
   double kelvin = 0;
   Vec neutral{1 / gain[0], 1, 1 / gain[2]};
   for (double top = *std::max_element(neutral.begin(), neutral.end()); double& v : neutral) v /= top;
@@ -247,9 +214,10 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
     Vec white = multiply(inverse(a), neutral);
     double y = white[1];
     for (double& v : white) v /= y;
-    toXyz = multiply(adaptToD50(white), inverse(a));
-    for (auto& row : toXyz)
+    raw2xyz = inverse(a);
+    for (auto& row : raw2xyz)
       for (double& v : row) v /= y;  // the brightest neutral lands on Y = 1
+    toXyz = multiply(adaptation(white, kD50), raw2xyz);
   }
   if (!colour) blockers.push_back("No camera colour matrix. Choose an approximate transform explicitly.");
   m["balance"] = {{"asShotGains", gain}, {"present", asShot}, {"estimatedKelvin", std::round(kelvin)}};
@@ -297,7 +265,7 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
   if (dng) warnings.push_back("Earlier in-camera processing (burst merging, denoising) cannot be ruled out.");
 
   // --- clipping, counted on stored values
-  const int W = sz.width, H = sz.height;
+  const int W = sz.width, H = sz.height, flip = sz.flip;
   if (!W || !H) throw Failure("The RAW file has no image area.");
   std::array<uint64_t, 3> clipped{}, total{};
   auto site = [&](int r, int c, int ch) -> double {
@@ -307,6 +275,10 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
     return rd.color4_image[y * (sz.raw_pitch / 8) + x][ch];
   };
   const bool viewable = (bayer || linear) && id.colors == 3;
+  const bool keep = scene && viewable && blockers.empty();
+  std::vector<float> flat;         // normalised mosaic, or interleaved RGB for linear files
+  std::vector<uint8_t> flatClip;
+  if (keep) flat.resize(size_t(W) * H * (bayer ? 1 : 3)), flatClip.resize(size_t(W) * H);
   if (viewable) {
     // Whole CFA cells averaged down to at most 1024 px, one pass, no interpolation.
     const int cell = 2, factor = cell * std::max(1, int(std::ceil(std::max(W, H) / (1024.0 * cell))));
@@ -321,12 +293,18 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
           const double v = site(r, c, ch), b = black(r, c, raw);
           ++total[ch];
           if (v >= white[ch]) ++clipped[ch];
+          double g = 1;
+          for (auto& map : gains)
+            if (map.covers(r, c, ch, bayer)) g *= map.at((r + 0.5) / H, (c + 0.5) / W, ch);
+          const float value = float((v - b) / (white[ch] - b) * g);
+          if (keep) {
+            const size_t at = size_t(r) * W + c;
+            flat[bayer ? at : 3 * at + k] = value;
+            if (v >= white[ch]) flatClip[at] |= bayer ? 1 : 1 << k;
+          }
           if (inside) {
             auto i = size_t(py) * pw + px;
-            double g = 1;
-            for (auto& map : gains)
-              if (map.covers(r, c, ch, bayer)) g *= map.at((r + 0.5) / H, (c + 0.5) / W, ch);
-            sum[i][ch] += float((v - b) / (white[ch] - b) * g);
+            sum[i][ch] += value;
             count[i][ch] += 1;
           }
         }
@@ -351,6 +329,38 @@ void decode(const uint8_t* data, size_t size, Decoded& out) {
         for (int k = 0; k < 3; ++k) out.preview[o + k] = uint8_t(std::lround(encode(rgb[k]) * 255));
         out.preview[o + 3] = 255;
       }
+  }
+  if (keep) {
+    lr->recycle();  // the decoder's copy is no longer needed
+    Scene& s = *scene;
+    s = {};
+    std::vector<float> rgb;
+    std::vector<uint8_t> clip;
+    if (bayer) {
+      std::array<Site, 4> pattern;
+      for (int i = 0; i < 4; ++i) pattern[i] = cfa[i] == 'R' ? Site::R : cfa[i] == 'B' ? Site::B : Site::G;
+      demosaic(flat, flatClip, pattern, W, H, rgb, clip);
+      std::vector<float>().swap(flat);
+    } else {
+      rgb.swap(flat), clip.swap(flatClip);
+    }
+    const bool turn = flip & 4;
+    s.width = turn ? H : W, s.height = turn ? W : H;
+    s.neutral = neutral, s.toXyz = raw2xyz, s.baselineEV = m["levels"]["baselineExposureEV"];
+    if (!flip) {
+      s.rgb.swap(rgb), s.clip.swap(clip);
+    } else {
+      s.rgb.resize(rgb.size()), s.clip.resize(clip.size());
+      for (int y = 0; y < s.height; ++y)
+        for (int x = 0; x < s.width; ++x) {
+          int r = turn ? x : y, c = turn ? y : x;
+          if (flip & 2) r = H - 1 - r;
+          if (flip & 1) c = W - 1 - c;
+          size_t from = size_t(r) * W + c, to = size_t(y) * s.width + x;
+          for (int k = 0; k < 3; ++k) s.rgb[3 * to + k] = rgb[3 * from + k];
+          s.clip[to] = clip[from];
+        }
+    }
   }
   json frac = json::array();
   for (int c = 0; c < 3; ++c) frac.push_back(total[c] ? double(clipped[c]) / total[c] : 0.0);
@@ -389,11 +399,11 @@ json parseOpcodes(const uint8_t* d, size_t n) {  // always big-endian
   return list;
 }
 
-Decoded decodeRaw(const uint8_t* data, size_t size) {
+Decoded decodeRaw(const uint8_t* data, size_t size, Scene* scene) {
   Decoded out;
   try {
     if (!data || !size) throw Failure("The file is empty.");
-    decode(data, size, out);
+    decode(data, size, out, scene);
   } catch (const std::exception& e) {
     out = {};
     out.manifest = {{"ok", false}, {"error", e.what()}};

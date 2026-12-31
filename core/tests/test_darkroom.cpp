@@ -1,0 +1,235 @@
+// Usage: test_darkroom PROFILE_DIR FIXTURE_DIR [OUTPUT_DIR]
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "check.hpp"
+#include "darkroom.hpp"
+#include "files.hpp"
+using namespace darkroom;
+
+static Json recipe() {
+  return Json::parse(R"({"schemaVersion":1,"source":{"balance":"tungsten"},"reconstruction":{"highlights":"estimated","maxExtensionEV":3},
+    "fit":"contain","stock":"night-500t@1","exposureEV":0,"process":"normal",
+    "print":{"paper":"colour-paper@1","enlarger":"enlarger@1","calibration":"print-calibration@1","exposureEV":0,"filterCMY":[0,0,0],"view":"D50"},
+    "render":{"display":"display-optimised"}})");
+}
+static bool has(const Json& list, const char* what) { return std::find(list.begin(), list.end(), what) != list.end(); }
+template <class F>
+static std::string failure(F f) {
+  try { f(); } catch (const std::exception& e) { return e.what(); }
+  return "";
+}
+
+int main(int argc, char** argv) {
+  const std::string profiles = argc > 1 ? argv[1] : "profiles", raws = argc > 2 ? argv[2] : "fixtures/raw";
+  const Files files = readProfileDir(profiles);
+  auto engine = [&](const Files& f) { return Engine(loadProfiles(f, true), calibrationFromJson(f.at("print-calibration.json"))); };
+  const Engine e = engine(files);
+
+  // --- demosaicing: a plane per channel is recovered exactly, also at the borders' inner side
+  {
+    const int W = 24, H = 18;
+    auto plane = [](int c, int x, int y) { return 0.2f + 0.1f * c + 0.004f * x + 0.002f * y; };
+    for (auto cfa : {std::array{Site::R, Site::G, Site::G, Site::B}, std::array{Site::B, Site::G, Site::G, Site::R}, std::array{Site::G, Site::R, Site::B, Site::G}}) {
+      std::vector<float> m(W * H), rgb;
+      std::vector<uint8_t> hot(W * H), clip;
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) m[y * W + x] = plane(int(cfa[(y & 1) * 2 + (x & 1)]), x, y);
+      demosaic(m, hot, cfa, W, H, rgb, clip);
+      double worst = 0;
+      for (int y = 2; y < H - 2; ++y)
+        for (int x = 2; x < W - 2; ++x)
+          for (int c = 0; c < 3; ++c) worst = std::max(worst, double(std::abs(rgb[(y * W + x) * 3 + c] - plane(c, x, y))));
+      CHECK(worst < 1e-5, "%g", worst);
+    }
+  }
+  // --- a synthetic lamp: known light, then clipped like a sensor
+  auto lamp = [&](double peak, bool clipIt, double radius = 10) {
+    Scene s;
+    s.width = 360, s.height = 240;
+    s.neutral = {0.6, 1, 0.5};
+    Mat toCam = {{{0.6, 0, 0}, {0, 1, 0}, {0, 0, 0.5}}};
+    Vec white = e.balanceWhite();
+    Mat xyz{};
+    for (int i = 0; i < 3; ++i) xyz[i][i] = white[i];
+    s.toXyz = multiply(xyz, inverse(toCam));  // neutral maps to the stock's balance white
+    s.rgb.resize(360 * 240 * 3), s.clip.resize(360 * 240);
+    for (int y = 0; y < 240; ++y)
+      for (int x = 0; x < 360; ++x) {
+        double d = std::hypot(x - 180, y - 120), v = 0.02 + peak * std::exp(-0.5 * d * d / (radius * radius));
+        double cam[3] = {v * 0.6 * 1.2, v, v * 0.5 * 0.7};  // warm light
+        for (int c = 0; c < 3; ++c) {
+          size_t i = size_t(y) * 360 + x;
+          if (clipIt && cam[c] >= 1) cam[c] = 1, s.clip[i] |= 1 << c;
+          s.rgb[3 * i + c] = float(cam[c]);
+        }
+      }
+    return s;
+  };
+  {
+    const Scene truth = lamp(8, false), seen = lamp(8, true);
+    auto ext = extendHighlights(seen, 3);
+    size_t clipped = std::count_if(seen.clip.begin(), seen.clip.end(), [](uint8_t c) { return c != 0; });
+    CHECK(ext.size() == clipped && clipped > 0);
+    CHECK(extendHighlights(truth, 3).empty() && extendHighlights(seen, 0).empty());
+    for (auto& x : ext) {
+      CHECK(seen.clip[x.pixel] != 0);
+      for (int c = 0; c < 3; ++c) {
+        float was = seen.rgb[3 * x.pixel + c];
+        if (!(seen.clip[x.pixel] >> c & 1)) CHECK(x.rgb[c] == was);
+        CHECK(x.rgb[c] >= was && x.rgb[c] <= was * 8.001f, "%g from %g", x.rgb[c], was);
+      }
+    }
+    for (double radius : {3.0, 10.0, 30.0})
+      for (double peak : {2.0, 8.0, 32.0, 128.0}) {
+        const Scene t = lamp(peak, false, radius), k = lamp(peak, true, radius);
+        double recorded = 0, estimated = 0, real = 0;
+        for (auto& x : extendHighlights(k, 3))
+          for (int c = 0; c < 3; ++c) recorded += k.rgb[3 * x.pixel + c], estimated += x.rgb[c], real += t.rgb[3 * x.pixel + c];
+        std::printf("lamp radius %4.1f mm peak %3.0fx: recorded %3.0f%%, estimated %3.0f%% of true light\n", radius / 10, peak, 100 * recorded / real, 100 * estimated / real);
+        CHECK(estimated >= recorded && estimated < 1.6 * real);
+        if (peak >= 8) CHECK(std::abs(estimated / real - 1) < std::abs(recorded / real - 1));
+      }
+  }
+  // --- layer matrix and sampled print against the spectral model
+  std::printf("layer matrix: rms %.2f stops, worst %.2f stops\n", e.layerFit().rmsStops, e.layerFit().worstStops);
+  CHECK(e.layerFit().rmsStops < 0.25);
+  Vec white = multiply(e.layerFit().matrix, e.balanceWhite());
+  for (double v : white) CHECK(std::abs(v * 0.18 - 1) < 1e-9);
+  for (Display mode : {Display::Optimised, Display::Proof})
+    for (Vec3 cmy : {Vec3{0, 0, 0}, Vec3{0.1, -0.2, 0.3}}) {
+      PrintTransform t = e.printTransform(0.5, cmy, mode, "normal");
+      // Worst case is judged in light: one near-black channel of a bright colour can be many
+      // encoded levels off without any visible change.
+      double worst = 0;
+      std::vector<double> errors;
+      auto light = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+      for (double r = -2.2; r <= 2.6; r += 0.23)
+        for (double g = -2.2; g <= 2.6; g += 0.23)
+          for (double b = -2.2; b <= 2.6; b += 0.23) {
+            Vec3 a = e.develop({std::pow(10, r), std::pow(10, g), std::pow(10, b)}, 0, "normal");
+            Vec3 want = e.display(e.printXYZ(a, 0.5, cmy), mode);
+            float in[3] = {float(a[0]), float(a[1]), float(a[2])}, got[3];
+            t.apply(in, got);
+            for (int c = 0; c < 3; ++c) {
+              worst = std::max(worst, std::abs(light(got[c]) - light(want[c])));
+              errors.push_back(std::abs(got[c] - want[c]) * 255);
+            }
+          }
+      std::nth_element(errors.begin(), errors.begin() + errors.size() * 99 / 100, errors.end());
+      const double p99 = errors[errors.size() * 99 / 100];
+      std::printf("sampled print: 99%% within %.2f of 255, worst %.4f of white in light\n", p99, worst);
+      CHECK(p99 < 2.5);
+      CHECK(worst < 0.025);
+    }
+  // --- scatter
+  {
+    Darkroom d(e);
+    Scene s = lamp(0, false);
+    d.setScene(s, "flat");
+    d.render(recipe(), 360);
+    for (size_t i = 3; i < d.layers().size(); ++i)
+      if (std::abs(d.layers()[i] / d.layers()[i % 3] - 1) > 1e-4) { CHECK(false, "uniform field changed"); break; }
+
+    auto spread = [&](const Engine& with) {  // share of a point's light found away from it
+      Darkroom q(with);
+      Scene p = lamp(0, false);
+      for (float& v : p.rgb) v = 0;
+      size_t i = (size_t(120) * 360 + 180) * 3;
+      p.rgb[i] = 0.6f, p.rgb[i + 1] = 1, p.rgb[i + 2] = 0.5f;
+      q.setScene(p, "point");
+      q.render(recipe(), 360);
+      Vec3 out{}, all{};
+      for (size_t k = 0; k < q.layers().size(); ++k) all[k % 3] += q.layers()[k], out[k % 3] += k / 3 == i / 3 ? 0 : q.layers()[k];
+      for (int c = 0; c < 3; ++c) {
+        CHECK(std::abs(all[c] * 0.18 - 1) < 1e-3, "light lost: %g", all[c] * 0.18);
+        out[c] /= all[c];
+      }
+      return out;
+    };
+    Vec3 halo = spread(e);
+    CHECK(halo[0] > halo[1] && halo[1] > halo[2] && halo[0] > 0.01, "%g %g %g", halo[0], halo[1], halo[2]);
+    Files off = files;
+    off["night-500t.json"]["scatter"]["haloShare"] = {0, 0, 0};
+    for (double v : spread(engine(off))) CHECK(v < 1e-6);
+  }
+  // --- stages
+  {
+    Darkroom d(e);
+    CHECK(failure([&] { d.render(recipe(), 360); }) == "Open a photograph first.");
+    d.setScene(lamp(8, true), "lamp");
+    Json r = recipe(), a = d.render(r, 360);
+    const auto first = d.pixels();
+    CHECK(a["computed"] == Json({"highlights", "light", "negative", "print"}));
+    r["print"]["filterCMY"] = {0, 0.2, 0};
+    r["print"]["exposureEV"] = 0.5;
+    Json b = d.render(r, 360);
+    CHECK(b["computed"] == Json({"print"}) && b["negative"] == a["negative"] && b["negativePixels"] == a["negativePixels"]);
+    CHECK(b["print"] != a["print"] && d.pixels() != first);
+    r["render"]["display"] = "print-proof";
+    Json p = d.render(r, 360);
+    CHECK(p["print"] == b["print"] && p["computed"] == Json({"print"}) && p["printPixels"] != b["printPixels"]);
+    r = recipe();
+    r["exposureEV"] = -1;
+    Json c = d.render(r, 360);
+    CHECK(c["computed"] == Json({"negative", "print"}) && c["negative"] != a["negative"]);
+    r["reconstruction"]["highlights"] = "measured";
+    CHECK(has(d.render(r, 360)["computed"], "highlights"));
+    CHECK(d.render(r, 180)["negative"] == d.render(r, 360)["negative"], "identity must not depend on size");
+    Json back = d.render(recipe(), 360);
+    CHECK(back["printPixels"] == a["printPixels"] && d.pixels() == first);
+    CHECK(a["addedLight"].get<double>() > 0 && d.render(r, 360)["addedLight"].get<double>() == 0);
+
+    // 18% grey in balance light prints neutral
+    Scene grey = lamp(0, false);
+    for (size_t i = 0; i < grey.rgb.size(); ++i) grey.rgb[i] = float(0.18 * grey.neutral[i % 3]);
+    d.setScene(grey, "grey");
+    d.render(recipe(), 360);
+    auto px = d.pixels();
+    CHECK(std::abs(px[0] - px[1]) <= 2 && std::abs(px[1] - px[2]) <= 2 && px[1] > 110 && px[1] < 122, "%d %d %d", px[0], px[1], px[2]);
+  }
+  // --- finished pictures are accepted, marked approximate, and mid grey stays neutral as shot
+  {
+    std::vector<uint8_t> grey(64 * 32 * 4, 118);
+    grey[0] = 255;
+    Darkroom d(e);
+    Json m = d.openPicture(grey.data(), 64, 32), r = recipe();
+    CHECK(m["approximate"] == true && !m["warnings"].empty() && m["clipping"]["count"][0] == 1);
+    r["source"]["balance"] = "as-shot";
+    d.render(r, 64);
+    const uint8_t* p = &d.pixels()[(16 * 64 + 32) * 4];
+    CHECK(std::abs(p[0] - p[1]) <= 2 && std::abs(p[1] - p[2]) <= 2 && std::abs(p[1] - 116) <= 3, "%d %d %d", p[0], p[1], p[2]);
+  }
+  // --- recipes with mistakes name the field
+  auto bad = [&](const char* pointer, Json value, const char* expect) {
+    Json r = recipe();
+    r[Json::json_pointer(pointer)] = value;
+    std::string got = failure([&] { parseRecipe(r); });
+    CHECK(got.find(expect) != std::string::npos, "%s -> %s", pointer, got.c_str());
+  };
+  bad("/exposureEV", 9, "exposureEV");
+  bad("/exposureEV", "1", "exposureEV");
+  bad("/print/filterCMY", {0, 0}, "print.filterCMY");
+  bad("/print/filterCMY", {0, 0, nullptr}, "print.filterCMY");
+  bad("/stock", "kodak", "stock");
+  bad("/schemaVersion", 2, "schemaVersion");
+  bad("/reconstruction/highlights", "magic", "reconstruction.highlights");
+  bad("/process", "push-one", "process");
+  bad("/print", 3, "print");
+  CHECK(!failure([] { parseRecipe(Json::array()); }).empty());
+
+  // --- a real night photograph
+  auto bytes = slurp(raws + "/hdrplus-0006_20160721_220618_556-merged.dng");
+  Darkroom one(e), two(e);
+  Json m = one.open(bytes.data(), bytes.size());
+  CHECK(m["ok"] == true, "%s", m.dump().c_str());
+  Json a = one.render(recipe(), 1024);
+  std::printf("campfire: %s\n", a.dump().c_str());
+  CHECK(a["width"] == 1024);
+  two.open(bytes.data(), bytes.size());
+  CHECK(two.render(recipe(), 1024)["printPixels"] == a["printPixels"], "print is not reproducible");
+  CHECK(one.open(bytes.data(), bytes.size() / 2)["ok"] == false);
+  CHECK(one.render(recipe(), 1024)["printPixels"] == a["printPixels"], "a failed open must keep the photo");
+  return report();
+}

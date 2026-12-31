@@ -6,7 +6,7 @@ Build a browser-based darkroom that turns a RAW photograph into a developed nega
 
 ## First photograph
 
-A friend outside a Bengaluru tea stall after rain. A warm bulb hangs just above their head. A cool fluorescent tube lights the shop. Across the road a red tail lamp reflects in the asphalt. Half their face falls into shadow.
+A friend outside a late-night street stall after rain, in any city. A warm bulb hangs just above their head. A cool fluorescent tube lights the shop. Across the road a red tail lamp reflects in the asphalt. Half their face falls into shadow.
 
 The bulb should have a bright core and a restrained warm fringe. Its reflection should pick up a weaker glow according to its exposure. Keep the colour difference between the two light sources and the texture of the darker cheek. The road should feel black until you notice the wet surface. Grain should be easiest to judge in a patch of wall viewed large. A white shirt against a dark wall should not acquire a conspicuous red border.
 
@@ -146,7 +146,7 @@ Fit k across all processes jointly, with development terms and dye yield per pro
 
 ### 6. Store the negative and read it back
 
-Store a lossless float representation of three dye amounts, film coordinates, stock fingerprint and base model. An optional diagnostic scanner uses effective channel densities from a nonnegative dye mixing matrix plus base density. The spectral reader uses D(λ) = Dbase(λ) + Σ aᵢ dᵢ(λ), where dᵢ are dye spectra and aᵢ their amounts. In either case transmission is 10 raised to −D. Include base fog and orange mask exactly once.
+Store a lossless float representation of three dye amounts, film coordinates, stock fingerprint and base model. An optional diagnostic scanner uses effective channel densities from a nonnegative dye mixing matrix plus base density. The spectral reader uses D(λ) = Dbase(λ) + Σ aᵢ dᵢ(λ), where dᵢ are dye spectra and aᵢ their amounts. In either case transmission is 10 raised to −D. Include base fog and orange mask exactly once. The mask is used up as cyan and magenta dye forms, so give those dyes net spectra with small negative lobes in blue and green. A fixed mask with unmasked dyes turns yellow and orange light pink. Check that total density never falls below zero.
 
 For a diagnostic scan, integrate transmitted scanner light against sensor responses or use the effective channel approximation. Measure clear base with the same reader, normalise, convert to relative density and apply a fixed positive rendering curve and colour transform. Keep automatic per-frame contrast off during comparisons. Provide a light-table view of transmitted colour before inversion.
 
@@ -220,7 +220,7 @@ Class each parameter as measured, digitised, fitted, assumed or artistic. First 
 
 Use TypeScript, React and a dedicated Web Worker. Build a portable C++ core with Emscripten for WebAssembly and a native command-line target for tests. Prototype RAW decoding with LibRaw. Test the actual DNG payload before committing to that decoder. Keep decoder, renderer, UI and file export behind separate interfaces. Python notebooks can fit profiles and analyse test runs offline.
 
-- **Import** transfers a file buffer to the worker. Return a manifest, warnings and a scene handle. Keep image buffers off the main thread. For unsupported phone files, test another compatible decoder or a local native converter. An explicitly tagged scene-linear TIFF fixture can unblock engine work. It does not pass the DNG import gate.
+- **Import** transfers a file buffer to the worker. Return a manifest, warnings and a scene handle. Keep image buffers off the main thread. For unsupported phone files, test another compatible decoder or a local native converter. Finished JPEG, PNG and WebP pictures may be opened for judging the look, always marked approximate and matched to their own white balance. An explicitly tagged scene-linear TIFF fixture can unblock engine work. It does not pass the DNG import gate.
 - **Render** accepts scene handle, immutable recipe, film-space region, resolution, quality, seed and job ID. Emit stage progress, completed tiles, timing, peak allocations and warnings. Cancel between bounded chunks. Discard stale job IDs.
 - **Cache** decoded scene → reconstructed scene → layer exposures → scattered exposures at 0 EV → developed negative → print → display rendering. Hash only inputs affecting each node. Print filtration must never trigger grain generation. Exposure edits reuse the random field. Keep negative handles independent of preview resolution and identify approximate previews.
 - **Memory** starts at 256 × 256 output tiles with expanded optical support. A 12 MP × 81 wavelength float32 buffer alone occupies about 3.9 GB. Stream spectral bands or integrate basis coefficients per tile and discard intermediate spectra. Generate particles on demand from global film coordinates, layer and seed. Never store the whole grain population. Stream large exports where possible.
@@ -292,7 +292,7 @@ If Fast misses latency, first reduce proxy dimensions and cache print transforms
 
 ### Real photographs
 
-Build a small set of consented or self-shot scenes. Include brown skin in window light, white cotton in direct sun, wet roads with mixed LED lighting, a face under tungsten, green foliage against sky and a nearly featureless wall. Keep at least one scene per lighting family out of tuning. Inspect fit-to-screen images and matched physical crops separately.
+Build a small set of consented or self-shot scenes. Include faces across the full range of skin tones, from very light to very dark, in window light and under tungsten and coloured light. Draw scenes from different parts of the world, and never tune the look to one place or skin tone. Also include white cotton in direct sun, wet roads with mixed LED lighting, a face under tungsten, green foliage against sky and a nearly featureless wall. Keep at least one scene per lighting family out of tuning. Inspect fit-to-screen images and matched physical crops separately.
 
 For a real stock comparison, photograph a static chart, grey card and textured subject with digital and film cameras from matched viewpoints. Bracket at −2, −1, 0, +1 and +2 stops. Record lens, light, filtration, stock batch, processing and scan settings. Request fixed scanner settings with automatic corrections disabled when possible. If only finished lab scans exist, describe the target as that stock–lab combination. For the main print branch, compare physical prints under a controlled D50 booth or measure their reflected patch colours. A lab scan alone cannot validate paper rendering.
 
@@ -309,7 +309,7 @@ Fit exposure and neutral balance on the calibration set once. Report held-out me
 | 4 · Darkroom release | Second stock, process variants, contact sheet, test strips, undo, export and offline checks | Complete the decisive comparison and browser gate. Reopen a project on a clean machine. |
 | 5 · Research extension | Depth-resolved kinetics, calibration captures, optional cinema print projection | Publish held-out results, failures and parameter provenance. Promote only validated models. |
 
-Phase 1 uses deliberately simple versions of each stage: a provisional 3 × 3 layer matrix, one normalised scatter kernel per layer, analytic characteristic curves, no grain, effective three-channel densities for the enlarger and paper, and a solved print baseline. Phase 2 replaces them with the spectral and stochastic reference. Phase 3 refits the Fast models against it.
+Phase 1 uses deliberately simple versions of each stage: a provisional 3 × 3 layer matrix, one normalised scatter kernel per layer, analytic characteristic curves, no grain, a colour transform sampled from the spectral enlarger and paper model, and a solved print baseline. Phase 2 replaces them with the spectral and stochastic reference. Phase 3 refits the Fast models against it.
 
 Start implementation with a synthetic wedge and one real night DNG through the same browser renderer. Keep all profiles versioned from the first commit. Do not wait for physical film scans to build the pipeline. Reserve claims of fidelity to a named film for paired tests.
 

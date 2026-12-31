@@ -47,7 +47,7 @@
     "class": "assumed",
     "units": "density per unit dye amount",
     "uncertainty": "not quantified",
-    "source": "Authored lobes with secondary absorption",
+    "source": "Authored net lobes including loss of masking coupler",
     "rights": "original to this project"
    },
    {
