@@ -275,6 +275,133 @@ test("a small picture prints at full size, and old recipes still open", async ({
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([300, 200]);
 });
 
+const pixelsOf = (page: Page, name: string) =>
+  page.getByRole("img", { name, exact: true }).evaluate((c: HTMLCanvasElement) => Array.from(c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data).reduce((h, v) => (Math.imul(h, 31) + v) | 0, 0));
+
+test("undo and redo step through whole changes", async ({ page }) => {
+  await open(page, campfire);
+  await expect(page.locator("#undo")).toBeDisabled();
+  const start = await savedRecipe(page);
+  await slide(page, "exposure", -4); // one quick run of key presses
+  await page.getByText("Push 1").click();
+  await slide(page, "magenta", 2);
+  const end = await savedRecipe(page);
+  await page.keyboard.press("Control+z");
+  expect((await savedRecipe(page)).print.filterCMY).toEqual([0, 0, 0]);
+  await page.click("#undo");
+  expect((await savedRecipe(page)).process).toBe("normal");
+  await page.click("#undo");
+  expect(await savedRecipe(page)).toEqual(start);
+  await expect(page.locator("#undo")).toBeDisabled();
+  await page.keyboard.press("Control+Shift+z");
+  await page.keyboard.press("Control+y");
+  await page.click("#redo");
+  expect(await savedRecipe(page)).toEqual(end);
+  await expect(page.locator("#redo")).toBeDisabled();
+  await page.click("#undo");
+  await slide(page, "yellow", 1); // a new change drops what was undone
+  await expect(page.locator("#redo")).toBeDisabled();
+  await open(page, portrait);
+  await expect(page.locator("#undo")).toBeDisabled();
+});
+
+test("one drag is one step, however long it pauses", async ({ page }) => {
+  await open(page, campfire);
+  const box = (await page.locator("#exposure").boundingBox())!, y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, y, { steps: 4 });
+  await page.waitForTimeout(1000);
+  await page.mouse.move(box.x + box.width * 0.3, y, { steps: 4 });
+  await page.mouse.up();
+  expect((await savedRecipe(page)).exposureEV).toBeLessThan(-1);
+  await page.click("#undo");
+  expect((await savedRecipe(page)).exposureEV).toBe(0);
+  await expect(page.locator("#undo")).toBeDisabled();
+});
+
+test("an opened recipe can be undone", async ({ page }) => {
+  await open(page, campfire);
+  const before = await savedRecipe(page);
+  await page.setInputFiles("#recipe", asFile("pushed.json", JSON.stringify({ ...before, process: "push-one" })));
+  await expect(page.getByRole("radio", { name: "Push 1" })).toBeChecked();
+  await page.click("#undo");
+  expect((await savedRecipe(page)).resolved!.printPixels).toBe(before.resolved!.printPixels);
+});
+
+test("a test strip shows real prints and sets the exposure", async ({ page }) => {
+  await open(page, campfire);
+  await slide(page, "print-exposure", 2); // +1/3
+  const before = await savedRecipe(page);
+  await page.click("#strip");
+  await expect(page.locator("#strip-status")).toContainText("Click the band");
+  const bands = page.locator(".strip button");
+  await expect(bands).toHaveText(["−⅔", "−⅙", "+⅓", "+⅚", "+1⅓"]);
+  const wrong = await page.getByRole("img", { name: "Test strip" }).evaluate(async (c: HTMLCanvasElement, recipe) => {
+    const { width, height } = c, strip = c.getContext("2d")!.getImageData(0, 0, width, height).data;
+    let wrong = 0;
+    for (let b = 0; b < 5; b++) {
+      const print = { ...recipe.print, exposureEV: recipe.print.exposureEV + (b - 2) / 2 };
+      const { picture } = await (window as any).darkroomCall({ type: "render", recipe: { ...recipe, print }, longEdge: 1024, draft: false });
+      for (let y = 0; y < height; y++)
+        for (let x = Math.round((b * width) / 5); x < Math.round(((b + 1) * width) / 5); x++)
+          for (let k = 0; k < 4; k++) wrong += Number(strip[4 * (y * width + x) + k] !== picture.pixels[4 * (y * width + x) + k]);
+    }
+    return wrong;
+  }, before);
+  expect(wrong).toBe(0);
+  await bands.nth(3).click();
+  const picked = await savedRecipe(page);
+  expect(picked.print.exposureEV).toBeCloseTo(5 / 6, 9);
+  expect(picked.resolved!.negative).toBe(before.resolved!.negative);
+  await expect(page.locator("output[for=print-exposure]")).toHaveText("+⅚ EV");
+  await page.click("#undo");
+  expect(await savedRecipe(page)).toEqual(before);
+  await slide(page, "print-exposure", 20); // at the end of the slider the bands stay in range
+  await savedRecipe(page);
+  await page.click("#strip");
+  await expect(bands).toHaveText(["+1", "+1½", "+2", "+2½", "+3"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("img", { name: "Current print" })).toBeVisible();
+});
+
+test("two prints compare side by side and swap", async ({ page }) => {
+  await open(page, campfire);
+  const normal = await pixelsOf(page, "Current print");
+  await page.click("#keep");
+  await expect(page.locator("#kept-caption")).toContainText("Same settings");
+  await page.getByText("Push 1").click();
+  await savedRecipe(page);
+  const pushed = await pixelsOf(page, "Current print");
+  expect(pushed).not.toBe(normal);
+  expect(await pixelsOf(page, "Kept print")).toBe(normal);
+  await expect(page.locator("#kept-caption")).toContainText("Development Normal");
+  await expect(page.locator("#now-caption")).toContainText("Development Push 1");
+  await page.click("#swap");
+  expect((await savedRecipe(page)).process).toBe("normal");
+  expect([await pixelsOf(page, "Kept print"), await pixelsOf(page, "Current print")]).toEqual([pushed, normal]);
+  await page.click("#stop-comparing");
+  await expect(page.getByRole("img", { name: "Kept print" })).toHaveCount(0);
+  await page.click("#keep");
+  await open(page, portrait); // another photograph ends the comparison
+  await expect(page.getByRole("img", { name: "Kept print" })).toHaveCount(0);
+});
+
+test("close-ups compare too, and swapping them needs no new work", async ({ page }) => {
+  await open(page, campfire);
+  await page.click("#keep");
+  await page.getByText("Push 1").click();
+  await savedRecipe(page);
+  await page.click("#close-up");
+  await expect(page.locator("#kept-caption")).toContainText("Actual pixels, with grain.", { timeout: 90_000 });
+  const kept = await pixelsOf(page, "Kept close-up with grain"), now = await pixelsOf(page, "Close-up with grain");
+  expect(kept).not.toBe(now);
+  await page.click("#swap");
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 1500 });
+  await expect(page.locator("#kept-caption")).toContainText("Actual pixels, with grain.", { timeout: 1500 });
+  expect([await pixelsOf(page, "Kept close-up with grain"), await pixelsOf(page, "Close-up with grain")]).toEqual([now, kept]);
+});
+
 test("timing: close-up", async ({ page }, info) => {
   await open(page, campfire);
   const r = await call(page, { type: "closeUp", recipe: freshRecipe(), region: [1700, 1300, 512, 512] });

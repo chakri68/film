@@ -1,0 +1,34 @@
+import type { Recipe } from "./recipe";
+
+export const signed = (v: number, digits: number) => (Math.abs(v) < 1e-9 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`);
+export const stops = (v: number) => {
+  const sixths = Math.round(Math.abs(v) * 6), whole = Math.floor(sixths / 6), part = ["", "⅙", "⅓", "½", "⅔", "⅚"][sixths % 6];
+  return sixths ? `${v > 0 ? "+" : "−"}${whole || !part ? whole : ""}${part}` : "0";
+};
+export const third = (v: number) => Math.round(v * 3) / 3;
+export const sixth = (v: number) => Math.round(v * 6) / 6; // holds both the thirds of the slider's past and the halves of a test strip
+
+export const LIGHT = [["tungsten", "Tungsten film"], ["as-shot", "Match camera"]] as const;
+export const HIGHLIGHTS = [["estimated", "Estimate"], ["measured", "As recorded"]] as const;
+export const DEVELOPMENT = [["pull-one", "Pull 1"], ["normal", "Normal"], ["push-one", "Push 1"]] as const;
+export const DISPLAY = [["display-optimised", "Screen"], ["print-proof", "Paper proof"]] as const;
+const named = (options: readonly (readonly [string, string])[], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
+
+const describe = (r: Recipe): [string, string][] => [
+  ["Light", named(LIGHT, r.source.balance)],
+  ["Clipped highlights", named(HIGHLIGHTS, r.reconstruction.highlights)],
+  ["Highlight limit", `${r.reconstruction.maxExtensionEV} EV`],
+  ["Film exposure", `${stops(r.exposureEV)} EV`],
+  ["Development", named(DEVELOPMENT, r.process)],
+  ["Grain pattern", String(r.seed)],
+  ["Print exposure", `${stops(r.print.exposureEV)} EV`],
+  ["Cyan", signed(r.print.filterCMY[0], 3)],
+  ["Magenta", signed(r.print.filterCMY[1], 3)],
+  ["Yellow", signed(r.print.filterCMY[2], 3)],
+  ["Show as", named(DISPLAY, r.render.display)],
+];
+// The settings in which two recipes for one photograph differ, as shown to the user.
+export function differences(a: Recipe, b: Recipe) {
+  const other = describe(b);
+  return describe(a).flatMap(([label, value], i) => (value === other[i][1] ? [] : [{ label, a: value, b: other[i][1] }]));
+}

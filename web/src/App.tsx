@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
 import type { Manifest, Picture, Progress, RenderInfo } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
+import { DEVELOPMENT, differences, DISPLAY, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
+import { TestStrip } from "./TestStrip";
 
 interface Photo {
   name: string;
   sha256: string;
   manifest: Manifest;
 }
-const signed = (v: number, digits: number) => (Math.abs(v) < 1e-9 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`);
-const stops = (v: number) => {
-  const thirds = Math.round(Math.abs(v) * 3), whole = Math.floor(thirds / 3), part = ["", "⅓", "⅔"][thirds % 3];
-  return thirds ? `${v > 0 ? "+" : "−"}${whole || !part ? whole : ""}${part}` : "0";
-};
-const third = (v: number) => Math.round(v * 3) / 3;
-
+interface Kept {
+  recipe: Recipe;
+  picture: Picture;
+}
 function save(blob: Blob, name: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -27,6 +26,10 @@ function paint(target: HTMLCanvasElement | null, { width, height, pixels }: Pict
   if (target.width !== width || target.height !== height) (target.width = width), (target.height = height);
   target.getContext("2d")!.putImageData(new ImageData(pixels, width, height), 0, 0);
 }
+function snapshot(source: HTMLCanvasElement): Picture {
+  const { width, height } = source;
+  return { width, height, pixels: source.getContext("2d")!.getImageData(0, 0, width, height).data };
+}
 function remaining({ done, total, milliseconds }: Progress) {
   if (milliseconds < 3000) return "";
   const seconds = (milliseconds / done) * (total - done) / 1000;
@@ -34,6 +37,9 @@ function remaining({ done, total, milliseconds }: Progress) {
 }
 const percent = (p: Progress) => `${Math.floor((100 * p.done) / p.total)}%${remaining(p)}`;
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
+
+const UNTOUCHED = { past: [] as Recipe[], future: [] as Recipe[] }; // the next one to go to is last in each
+const SAME_STEP = 800; // ms between moves of one slider that still count as one change
 
 export function App() {
   const [status, setStatus] = useState("Loading engine…");
@@ -45,8 +51,16 @@ export function App() {
   const [awaiting, setAwaiting] = useState<Recipe>(); // recipe whose photo is not open yet
   const [closeUp, setCloseUp] = useState<[number, number]>(); // centre, as fractions of the frame
   const [closeUpState, setCloseUpState] = useState<Progress | "done">();
+  const [keptState, setKeptState] = useState<Progress | "done">();
+  const [kept, setKept] = useState<Kept>(); // the print to compare with
+  const [strip, setStrip] = useState(false);
+  const [history, setHistory] = useState(UNTOUCHED);
   const [exporting, setExporting] = useState<Progress>();
   const closeUpCanvas = useRef<HTMLCanvasElement>(null);
+  const keptCanvas = useRef<HTMLCanvasElement>(null);
+  const keptCloseUpCanvas = useRef<HTMLCanvasElement>(null);
+  const closeUps = useRef<{ at?: [number, number]; pictures: Map<Recipe, Picture> }>({ pictures: new Map() }); // finished ones of the current spot
+  const gesture = useRef({ what: "", at: 0, held: false });
   const [ready, setReady] = useState(false);
   const profiles = useRef<Record<string, string>>({});
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -75,7 +89,7 @@ export function App() {
     state.busy = false;
   }, []);
 
-  const change = useCallback(
+  const show = useCallback(
     (next: Recipe, moving = false) => {
       setRecipe(next);
       setProblem("");
@@ -87,6 +101,44 @@ export function App() {
     },
     [photo, render],
   );
+  const remember = (before: Recipe) => setHistory(({ past }) => ({ past: [...past.slice(-199), before], future: [] }));
+  // One drag, or a quick run of key presses on one slider, is one step to undo.
+  function change(next: Recipe, moving = false) {
+    const what = differences(recipe, next).map((d) => d.label).join();
+    const g = gesture.current, now = performance.now();
+    if (what && !(moving && g.what === what && (g.held || now - g.at < SAME_STEP))) remember(recipe);
+    if (what) (g.what = moving ? what : ""), (g.at = now);
+    show(next, moving);
+  }
+  function travel(from: "past" | "future", to: "past" | "future") {
+    const at = history[from].findLastIndex((r) => differences(r, recipe).length > 0);
+    if (at < 0 || !photo || exporting) return;
+    gesture.current.what = "";
+    setHistory({ ...history, [from]: history[from].slice(0, at), [to]: [...history[to], recipe] });
+    show(history[from][at]);
+  }
+  useEffect(() => {
+    const press = () => (gesture.current.held = true), release = () => (gesture.current.held = false);
+    const presses = ["pointerdown"], releases = ["pointerup", "pointercancel", "blur"];
+    presses.forEach((n) => window.addEventListener(n, press));
+    releases.forEach((n) => window.addEventListener(n, release));
+    return () => {
+      presses.forEach((n) => window.removeEventListener(n, press));
+      releases.forEach((n) => window.removeEventListener(n, release));
+    };
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== "z" && k !== "y") return;
+      e.preventDefault();
+      if (k === "y" || e.shiftKey) travel("future", "past");
+      else travel("past", "future");
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }); // always the newest settings
 
   useEffect(() => {
     void call({ type: "start" }).then((r) => {
@@ -99,38 +151,58 @@ export function App() {
 
   const enlarged = info ? Math.max(1, CLOSE_UP_FRAME / Math.max(...info.frame)) : 1;
 
-  // The close-up follows the settings: it restarts once a change has settled.
+  useLayoutEffect(() => {
+    if (kept) paint(keptCanvas.current, kept.picture);
+  }, [kept]);
+
+  // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
     if (!closeUp || !made || !info) return;
     let current = true;
     const [w, h] = info.frame.map((side) => Math.min(CLOSE_UP, Math.floor(side * enlarged)));
     const [x, y] = info.frame.map((side, i) => Math.round(closeUp[i] * side * enlarged - (i ? h : w) / 2));
-    setCloseUpState({ done: 0, total: 1, milliseconds: 0 });
-    // The grain-free preview, enlarged, stands in until the grain is ready.
-    const target = closeUpCanvas.current, preview = canvas.current;
-    if (target && preview) {
-      const [fw, fh] = info.frame.map((side) => side * enlarged);
-      const left = Math.min(Math.max(x, 0), fw - w), top = Math.min(Math.max(y, 0), fh - h);
-      (target.width = w), (target.height = h);
-      target.getContext("2d")!.drawImage(preview, (left / fw) * preview.width, (top / fh) * preview.height, (w / fw) * preview.width, (h / fh) * preview.height, 0, 0, w, h);
+    if (closeUps.current.at !== closeUp) closeUps.current = { at: closeUp, pictures: new Map() };
+    const { pictures } = closeUps.current;
+    const prints = [{ recipe: made, target: closeUpCanvas.current, preview: canvas.current, report: setCloseUpState }];
+    if (kept) prints.push({ recipe: kept.recipe, target: keptCloseUpCanvas.current, preview: keptCanvas.current, report: setKeptState });
+    for (const { recipe, target, preview, report } of prints) {
+      const finished = pictures.get(recipe);
+      report(finished ? "done" : { done: 0, total: 1, milliseconds: 0 });
+      if (finished) paint(target, finished);
+      else if (target && preview) {
+        // The grain-free preview, enlarged, stands in until the grain is ready.
+        const [fw, fh] = info.frame.map((side) => side * enlarged);
+        const left = Math.min(Math.max(x, 0), fw - w), top = Math.min(Math.max(y, 0), fh - h);
+        (target.width = w), (target.height = h);
+        target.getContext("2d")!.drawImage(preview, (left / fw) * preview.width, (top / fh) * preview.height, (w / fw) * preview.width, (h / fh) * preview.height, 0, 0, w, h);
+      }
     }
-    void call({ type: "closeUp", recipe: made, region: [x, y, w, h], longEdge: Math.round(Math.max(...info.frame) * enlarged) }, (p) => current && setCloseUpState(p)).then((r) => {
-      if (!current || r.cancelled) return;
-      if (r.picture) paint(closeUpCanvas.current, r.picture);
-      else setProblem(r.error ?? "The close-up could not be made.");
-      setCloseUpState("done");
-    });
+    void (async () => {
+      for (const { recipe, target, report } of prints) {
+        if (!pictures.has(recipe)) {
+          const r = await call({ type: "closeUp", recipe, region: [x, y, w, h], longEdge: Math.round(Math.max(...info.frame) * enlarged) }, (p) => current && report(p));
+          if (!current || r.cancelled) return;
+          if (r.picture) {
+            if (pictures.size >= 8) pictures.delete(pictures.keys().next().value!);
+            pictures.set(recipe, r.picture);
+          } else setProblem(r.error ?? "The close-up could not be made.");
+        }
+        const picture = pictures.get(recipe);
+        if (picture) paint(target, picture);
+        report("done");
+      }
+    })();
     return () => {
       current = false;
       cancelGrain();
     };
-  }, [closeUp, made]); // info always changes together with made
+  }, [closeUp, made, kept]); // info always changes together with made
   useEffect(() => {
-    if (!closeUp) return;
-    const close = (e: KeyboardEvent) => e.key === "Escape" && setCloseUp(undefined);
+    if (!closeUp && !strip) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && (setCloseUp(undefined), setStrip(false));
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp]);
+  }, [closeUp, strip]);
 
   // A recipe only applies to the photo it was made from.
   const adopt = useCallback(
@@ -166,6 +238,9 @@ export function App() {
       setProblem(`Could not open ${file.name}. ${r.error}`);
       return;
     }
+    setHistory(UNTOUCHED);
+    setKept(undefined);
+    setStrip(false);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
     if (awaiting && awaiting.source.sha256 === r.sha256) {
       if (await adopt(awaiting)) return;
@@ -187,7 +262,10 @@ export function App() {
     } catch {
       return setProblem(`${file.name} is not a darkroom recipe.`);
     }
-    if (photo?.sha256 === saved.source.sha256) return void adopt(saved);
+    if (photo?.sha256 === saved.source.sha256) {
+      if (await adopt(saved)) remember(recipe);
+      return;
+    }
     setAwaiting(saved);
     setProblem("Now open the photograph this recipe was made from.");
   }
@@ -209,31 +287,65 @@ export function App() {
     else if (!r.cancelled) setProblem(`The full-size print could not be made. ${r.error}`);
   }
 
+  const keep = () => made && canvas.current && setKept({ recipe: made, picture: snapshot(canvas.current) });
+  function swap() {
+    if (!kept || !made || !canvas.current) return;
+    keep();
+    paint(canvas.current, kept.picture); // at once; the engine then confirms it
+    change(kept.recipe);
+  }
+
   const { print } = recipe;
   const filter = (i: number, v: number) => print.filterCMY.map((old, k) => (k === i ? v : old)) as [number, number, number];
   const clipped = photo ? Math.max(...photo.manifest.clipping.fraction) : 0;
   const settled = !!info && made === recipe;
   const busy = !!exporting;
-  const drawing = !!closeUp && (closeUpState !== "done" || !settled);
+  const drawing = !!closeUp && (closeUpState !== "done" || (!!kept && keptState !== "done") || !settled);
+  const apart = kept ? differences(kept.recipe, recipe) : [];
+  const can = (way: "past" | "future") => !!photo && !busy && history[way].some((r) => differences(r, recipe).length > 0);
+  const grainNote = (state: Progress | "done" | undefined) =>
+    state !== "done" || !settled ? `Developing grain${state && state !== "done" ? `, ${percent(state)}` : ""}` : enlarged > 1 ? `Enlarged ${enlarged.toFixed(1)} times, with grain.` : "Actual pixels, with grain.";
 
   return (
     <main>
       <section className="easel" aria-label="Print">
-        <canvas
-          ref={canvas} hidden={!info || !!closeUp} aria-label="Current print" role="img" title="Click for a close-up"
-          onClick={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            if (settled && !busy) setCloseUp([(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height]);
-          }}
-        />
-        {closeUp && (
-          <figure>
-            <canvas ref={closeUpCanvas} aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />
-            <figcaption id="close-up-status" role="status">
-              {drawing ? `Developing grain${closeUpState && closeUpState !== "done" ? `, ${percent(closeUpState)}` : ""}` : enlarged > 1 ? `Enlarged ${enlarged.toFixed(1)} times, with grain.` : "Actual pixels, with grain."}
-            </figcaption>
-          </figure>
+        {strip && (
+          <TestStrip
+            recipe={made} onProblem={setProblem}
+            onPick={(ev) => {
+              setStrip(false);
+              change({ ...recipe, print: { ...print, exposureEV: sixth(ev) } });
+            }}
+          />
         )}
+        <div className={kept ? "prints pair" : "prints"} hidden={!info || strip}>
+          {kept && (
+            <figure>
+              <canvas ref={keptCanvas} hidden={!!closeUp} aria-label="Kept print" role="img" />
+              {closeUp && <canvas ref={keptCloseUpCanvas} className="actual" aria-label="Kept close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />}
+              <figcaption id="kept-caption">
+                <strong>Kept</strong> {apart.map((d) => `${d.label} ${d.a}`).join(", ") || "Same settings"}
+                {closeUp && <span>{grainNote(keptState)}</span>}
+              </figcaption>
+            </figure>
+          )}
+          <figure>
+            <canvas
+              ref={canvas} hidden={!!closeUp} aria-label="Current print" role="img" title="Click for a close-up"
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                if (settled && !busy) setCloseUp([(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height]);
+              }}
+            />
+            {closeUp && <canvas ref={closeUpCanvas} className="actual" aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />}
+            {(kept || closeUp) && (
+              <figcaption>
+                {kept && <span id="now-caption"><strong>Now</strong> {apart.map((d) => `${d.label} ${d.b}`).join(", ") || "Change a setting to compare"}</span>}
+                {closeUp && <span id="close-up-status" role="status">{grainNote(closeUpState)}</span>}
+              </figcaption>
+            )}
+          </figure>
+        </div>
         {!info && <p className="empty">Open a RAW file. JPEG and PNG also work, with an approximate result.</p>}
       </section>
       <aside>
@@ -244,6 +356,10 @@ export function App() {
           <div className="row">
             <FileButton id="photo" primary disabled={!ready || busy} onFile={openPhoto}>Open photo</FileButton>
             <FileButton id="recipe" disabled={!ready || busy} accept=".json" onFile={openRecipe}>Open recipe</FileButton>
+          </div>
+          <div className="row history">
+            <button type="button" id="undo" title="Ctrl+Z" disabled={!can("past")} onClick={() => travel("past", "future")}>Undo</button>
+            <button type="button" id="redo" title="Ctrl+Shift+Z" disabled={!can("future")} onClick={() => travel("future", "past")}>Redo</button>
           </div>
           {photo && (
             <p className="note" id="photo-info">
@@ -259,12 +375,12 @@ export function App() {
             <p className="note">Night 500T, balanced for tungsten light. An original synthetic stock.</p>
             <Choice
               label="Light" value={recipe.source.balance}
-              options={[["tungsten", "Tungsten film"], ["as-shot", "Match camera"]]}
+              options={LIGHT}
               onChange={(balance) => change({ ...recipe, source: { ...recipe.source, balance } })}
             />
             <Choice
               label="Clipped highlights" value={recipe.reconstruction.highlights}
-              options={[["estimated", "Estimate"], ["measured", "As recorded"]]}
+              options={HIGHLIGHTS}
               onChange={(highlights) => change({ ...recipe, reconstruction: { ...recipe.reconstruction, highlights } })}
             />
             {photo && (
@@ -284,16 +400,19 @@ export function App() {
             <h2>Develop</h2>
             <Choice
               label="Development" value={recipe.process}
-              options={[["pull-one", "Pull 1"], ["normal", "Normal"], ["push-one", "Push 1"]]}
+              options={DEVELOPMENT}
               onChange={(process) => change({ ...recipe, process })}
             />
             <p className="note">Pushing adds contrast and grain. Pulling reduces both. Synthetic settings, not a real lab process.</p>
           </section>
           <section>
             <h2>Print</h2>
-            <Slider id="print-exposure" label="Print exposure" min={-3} max={3} step={1 / 3} value={print.exposureEV} show={(v) => `${stops(v)} EV`}
+            <Slider id="print-exposure" label="Print exposure" min={-3} max={3} step={1 / 6} value={print.exposureEV} show={(v) => `${stops(v)} EV`}
               hint="More exposure makes a darker print."
-              onChange={(v, moving) => change({ ...recipe, print: { ...print, exposureEV: third(v) } }, moving)} />
+              onChange={(v, moving) => change({ ...recipe, print: { ...print, exposureEV: sixth(v) } }, moving)} />
+            <button type="button" id="strip" className="wide" disabled={!strip && !settled} onClick={() => (setCloseUp(undefined), setStrip(!strip))}>
+              {strip ? "Close test strip" : "Make test strip"}
+            </button>
             {(["Cyan", "Magenta", "Yellow"] as const).map((name, i) => (
               <Slider key={name} id={name.toLowerCase()} label={`${name} filter`} min={-0.5} max={0.5} step={0.025} value={print.filterCMY[i]} show={(v) => signed(v, 3)}
                 onChange={(v, moving) => change({ ...recipe, print: { ...print, filterCMY: filter(i, Math.round(v * 1000) / 1000) } }, moving)} />
@@ -301,15 +420,23 @@ export function App() {
             <button type="button" id="neutral" onClick={() => change({ ...recipe, print: { ...print, exposureEV: 0, filterCMY: [0, 0, 0] } })}>Reset print</button>
             <Choice
               label="Show as" value={recipe.render.display}
-              options={[["display-optimised", "Screen"], ["print-proof", "Paper proof"]]}
+              options={DISPLAY}
               onChange={(display) => change({ ...recipe, render: { ...recipe.render, display } })}
             />
           </section>
         </fieldset>
         <footer>
-          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => setCloseUp(closeUp ? undefined : [0.5, 0.5])}>
+          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setCloseUp(closeUp ? undefined : [0.5, 0.5]))}>
             {closeUp ? "Back to whole print" : "Close-up with grain"}
           </button>
+          {kept ? (
+            <div className="row">
+              <button type="button" id="swap" disabled={!settled || busy} onClick={swap}>Swap</button>
+              <button type="button" id="stop-comparing" disabled={busy} onClick={() => setKept(undefined)}>Stop comparing</button>
+            </div>
+          ) : (
+            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), keep())}>Keep this print to compare</button>
+          )}
           {exporting ? (
             <div className="row">
               <p id="export-status" role="status">Making full-size print, {percent(exporting)}</p>
@@ -357,7 +484,7 @@ function Slider(p: { id: string; label: string; min: number; max: number; step: 
     </div>
   );
 }
-function Choice<T extends string>(p: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Choice<T extends string>(p: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
   return (
     <div className="choice" role="radiogroup" aria-label={p.label}>
       <span>{p.label}</span>
