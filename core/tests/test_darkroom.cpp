@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
   }
   // --- layer matrix and sampled print against the spectral model
   std::printf("layer matrix: rms %.2f stops, worst %.2f stops\n", e.layerFit().rmsStops, e.layerFit().worstStops);
-  CHECK(e.layerFit().rmsStops < 0.25);
+  CHECK(e.layerFit().rmsStops < 0.35);
   Vec white = multiply(e.layerFit().matrix, e.balanceWhite());
   for (double v : white) CHECK(std::abs(v * 0.18 - 1) < 1e-9);
   for (Display mode : {Display::Optimised, Display::Proof})

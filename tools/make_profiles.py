@@ -9,8 +9,9 @@ import json, math, pathlib, sys
 
 WL = list(range(380, 781, 5))
 
-# Tuned together so the printed wedge and the paper black stay close to neutral.
-BALANCE = (0.965, 1.065, 0.59, 0.3075)  # film red, film blue gamma; paper cyan, yellow shoulder
+# The curves, dyes and sensitivities below were tuned together by tools/colour-retune ("natural") so that
+# greys stay neutral and surface colours, skin included, keep their hue. Change one and greys will tint.
+BALANCE = (0.951, 1.162, 0.737, 0.364)  # film red, film blue gamma; paper cyan, yellow shoulder
 
 def r(x): return float(f"{x:.6g}")
 def bump(peak, left, right, amp=1.0):
@@ -39,15 +40,15 @@ def curves(gamma, shift):
 stock = {
     "schema": "stock@1", "id": "night-500t@1", "wavelengths": {"start": 380, "step": 5, "count": 81},
     "balance": {"illuminant": "blackbody", "kelvin": 3200},
-    "sensitivity": [add(bump(640, 32, 20)), add(bump(548, 26, 22)), add(bump(450, 30, 24))],
+    "sensitivity": [add(bump(650, 30, 20)), add(bump(550.9, 26, 18)), add(bump(450, 30, 18))],
     "curves": {"normal": curves(0.55, 0.0), "push-one": curves(0.66, -0.12), "pull-one": curves(0.46, 0.08)},
     "usableLogH": [-1.5, 2.4],
     # Net absorption. Orange masking couplers are used up as cyan and magenta dye forms, so the
     # negative lobes cancel (slightly overcorrect) those dyes' unwanted blue and green absorption.
-    "dye": [add(bump(690, 60, 60), bump(545, 30, 30, -0.16), bump(450, 45, 35, -0.05)),
-            add(bump(545, 38, 30), bump(460, 40, 24, -0.18)),
+    "dye": [add(bump(690, 56.5, 60), bump(545, 30, 30, -0.16), bump(450, 45, 35, 0)),
+            add(bump(545, 37.1, 30), bump(460, 40, 24, -0.286)),
             add(bump(445, 40, 34))],
-    "base": add(flat(0.07), bump(440, 60, 45, 0.68), bump(540, 30, 35, 0.30)),
+    "base": add(flat(0.07), bump(440, 60, 45, 1.1), bump(540, 30, 35, 0.336)),
     "scatter": {"coreSigmaUm": [4.0, 3.0, 2.5], "haloSigmaUm": [90.0, 60.0, 40.0], "haloShare": [0.035, 0.010, 0.002]},
     # Fast grains are larger. Pairs run from the fastest to the slowest grains.
     "grain": {"hits": 4, "radiusUm": [[1.5, 0.9], [1.4, 0.85], [1.7, 1.05]],
@@ -56,11 +57,11 @@ stock = {
 paper = {
     "schema": "paper@1", "id": "colour-paper@1", "wavelengths": stock["wavelengths"],
     # Green and blue layers are faster to offset the orange mask and tungsten lamp.
-    "sensitivity": [add(bump(695, 28, 18)), add(bump(548, 22, 16, 10)), add(bump(475, 35, 14, 25))],
-    "curves": [knots(-1.8, 1.8, 0.05, lambda x, e=e: s_curve(x, 2.6, -0.42, e, 0.09)) for e in (BALANCE[2], 0.46, BALANCE[3])],
-    "dye": [add(bump(655, 48, 55), bump(440, 40, 50, 0.08)),
-            add(bump(547, 36, 30), bump(420, 40, 40, 0.12)),
-            add(bump(445, 45, 36))],
+    "sensitivity": [add(bump(695, 28, 18)), add(bump(548, 22, 16, 9.886)), add(bump(475, 35, 14, 31.48))],
+    "curves": [knots(-1.8, 1.8, 0.05, lambda x, e=e: s_curve(x, 2.75, -0.42, e, 0.09)) for e in (BALANCE[2], 0.46, BALANCE[3])],
+    "dye": [add(bump(654.9, 47.7, 55), bump(440, 40, 50, 0.059)),
+            add(bump(547.2, 37.4, 29.9), bump(420, 40, 40, 0.091)),
+            add(bump(445, 45, 35.2))],
     "base": [r(0.05 + 0.03 * math.exp(-(w - 380) / 25)) for w in WL],
 }
 enlarger = {
@@ -83,10 +84,10 @@ provenance = {"schema": "provenance@1", "files": {
     "night-500t.json": [
         A("/wavelengths", "nm", "Grid set by the specification"),
         A("/balance", "K", "Nominal tungsten design balance", "artistic"),
-        A("/sensitivity", "relative, energy, linear", "Authored Gaussian lobes"),
+        A("/sensitivity", "relative, energy, linear", "Authored Gaussian lobes, widths and peaks tuned for surface colour"),
         A("/curves", "log10 exposure relative to 18% grey; dye amount", "Authored toe-line-shoulder function", "artistic"),
         A("/usableLogH", "log10 exposure", "Read from the authored curves"),
-        A("/dye", "density per unit dye amount", "Authored net lobes including loss of masking coupler"),
+        A("/dye", "density per unit dye amount", "Authored net lobes including loss of masking coupler, tuned for surface colour"),
         A("/base", "density", "Authored base plus orange mask"),
         A("/scatter", "um; share of exposure", "Placeholder until Experiment 2"),
         A("/grain", "quanta; um; dye amount x um^2; log-normal sigma", "Authored so grain is visible at full size. Not a measured granularity", "artistic")],

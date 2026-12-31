@@ -23,7 +23,7 @@
     "class": "assumed",
     "units": "relative, energy, linear",
     "uncertainty": "not quantified",
-    "source": "Authored Gaussian lobes",
+    "source": "Authored Gaussian lobes, widths and peaks tuned for surface colour",
     "rights": "original to this project"
    },
    {
@@ -47,7 +47,7 @@
     "class": "assumed",
     "units": "density per unit dye amount",
     "uncertainty": "not quantified",
-    "source": "Authored net lobes including loss of masking coupler",
+    "source": "Authored net lobes including loss of masking coupler, tuned for surface colour",
     "rights": "original to this project"
    },
    {

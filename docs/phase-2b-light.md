@@ -35,4 +35,19 @@ Not because of light conversion. Given the exact spectrum, the synthetic film an
 | Green | 148° | 159° | 66 | 39 |
 | Blue | −74° | −86° | 56 | 31 |
 
-Changing that means retuning the stock and paper dyes, which is a decision about the look.
+## The retuning
+
+The stock and paper were then retuned ("natural", chosen by the user from three versions) on 13 surfaces. These 12 others were held back. Colour strength:
+
+| Surface | True | Before | Now |
+| --- | --- | --- | --- |
+| Light skin | 27 | 19 | 20 |
+| Brown skin | 23 | 20 | 22 |
+| Very deep skin | 14 | 13 | 14 |
+| Brick | 35 | 29 | 32 |
+| Lemon | 61 | 34 | 43 |
+| Navy | 36 | 18 | 22 |
+
+Skin hues are within about 1° of true, from 2° to 4° too orange. Greys stay neutral. The user could not tell the three versions apart in photographs, so the effect is small in practice.
+
+The cost is that a more colourful film exaggerates errors in the guessed light. The print errors in the first table become 5.8, 16.5, 10.2, 19.5 and 12.5. The test limits were raised to match. Pastels are still soft, deep red leans 6° towards orange, and purple leans pink. The first two tables describe the film before the retuning.

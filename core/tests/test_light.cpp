@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
   auto print = [&](const Vec3& h) { return lab(e.display(e.printXYZ(e.develop(h, 0, "normal"), 0, {0, 0, 0}), Display::Optimised)); };
 
   struct Set { const char* name; std::vector<Shape> spectra; double limit; };
-  std::vector<Set> sets{{"surfaces under four lights", {}, 5}, {"single-colour LEDs", {}, 14}, {"mixed LEDs", {}, 14}, {"discharge lamps", {}, 16}, {"white lamps", {}, 9}};
+  std::vector<Set> sets{{"surfaces under four lights", {}, 6.5}, {"single-colour LEDs", {}, 18}, {"mixed LEDs", {}, 14}, {"discharge lamps", {}, 21}, {"white lamps", {}, 14}};
   for (double kelvin : {2400.0, 3200.0, 5000.0, 6500.0}) {
     auto lit = [&](Shape g) { sets[0].spectra.push_back([=](double w) { return planck(w, kelvin) * g(w); }); };
     for (double c = 440; c <= 680; c += 40)
