@@ -63,48 +63,105 @@ Scene sceneFromSrgb(const uint8_t* rgba, int width, int height) {
 }
 double Scene::umPerPixel() const { return gateMm(width, height)[0] * 1000 / width; }
 
-void demosaic(const std::vector<float>& in, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa, int W,
+void demosaic(std::vector<float>& in, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa, const Vec& neutral, int W,
               int H, std::vector<float>& rgb, std::vector<uint8_t>& clip) {
+  if (W < 5 || H < 5) throw std::runtime_error("The image is too small to demosaic.");
   rgb.assign(size_t(W) * H * 3, 0);
   clip.assign(size_t(W) * H, 0);
-  if (W < 5 || H < 5) throw std::runtime_error("The image is too small to demosaic.");
-  std::array<size_t, 5> row;
+  auto site = [&](int y, int x) { return int(cfa[(y & 1) * 2 + (x & 1)]); };
+  // Detail is shared between channels below, which is only right when white reads the same in all.
+  float white[3], inverse[3];
+  for (int c = 0; c < 3; ++c) white[c] = float(neutral[c]), inverse[c] = float(1 / neutral[c]);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) in[size_t(y) * W + x] *= inverse[site(y, x)];
+
+  constexpr int R = 3;  // reach
+  std::vector<int> column(W + 2 * R);
+  auto mirror = [](int i, int n) { return i < 0 ? -i : i >= n ? 2 * n - 2 - i : i; };
+  for (int x = -R; x < W + R; ++x) column[x + R] = mirror(x, W);
+  std::array<const float*, 2 * R + 1> raw;
+  std::array<const float*, 2 * R + 1> out;
+  std::array<const uint8_t*, 2 * R + 1> hotRow;
+  auto rows = [&](int y) {
+    for (int k = -R; k <= R; ++k) {
+      const size_t at = size_t(mirror(y + k, H)) * W;
+      raw[k + R] = &in[at], out[k + R] = &rgb[3 * at], hotRow[k + R] = &clipped[at];
+    }
+  };
+  auto at = [&](int dy, int x) { return raw[dy + R][column[x + R]]; };
+  auto full = [&](int dy, int x, int c) { return out[dy + R][3 * column[x + R] + c]; };
+  auto hot = [&](int dy, int x) { return hotRow[dy + R][column[x + R]] != 0; };
+
+  // Green everywhere: four one-sided estimates, trusted by how little changes in their direction.
   for (int y = 0; y < H; ++y) {
-    auto mirror = [](int i, int n) { return i < 0 ? -i : i >= n ? 2 * n - 2 - i : i; };
-    for (int k = 0; k < 5; ++k) row[k] = size_t(mirror(y + k - 2, H)) * W;
+    rows(y);
     for (int x = 0; x < W; ++x) {
-      std::array<int, 5> col;
-      for (int k = 0; k < 5; ++k) col[k] = mirror(x + k - 2, W);
-      auto at = [&](int dy, int dx) { return in[row[dy + 2] + col[dx + 2]]; };
-      auto hot = [&](int dy, int dx) { return clipped[row[dy + 2] + col[dx + 2]] != 0; };
-      const Site here = cfa[(y & 1) * 2 + (x & 1)], beside = cfa[(y & 1) * 2 + (~x & 1)];
-      const float c = at(0, 0);
-      const float ew = at(0, -1) + at(0, 1), ns = at(-1, 0) + at(1, 0);
-      const float ew2 = at(0, -2) + at(0, 2), ns2 = at(-2, 0) + at(2, 0);
-      const float diag = at(-1, -1) + at(-1, 1) + at(1, -1) + at(1, 1);
-      const bool hEw = hot(0, -1) || hot(0, 1), hNs = hot(-1, 0) || hot(1, 0), hC = hot(0, 0);
-      const bool hDiag = hot(-1, -1) || hot(-1, 1) || hot(1, -1) || hot(1, 1);
-      const bool sharp = !(hC || hEw || hNs || hDiag || hot(0, -2) || hot(0, 2) || hot(-2, 0) || hot(2, 0));
-      float v[3];
-      bool h[3];
-      v[int(here)] = c;
-      h[int(here)] = hC;
-      if (here == Site::G) {
-        const int a = int(beside), b = 2 - a;  // red and blue are 0 and 2
-        v[a] = sharp ? (5 * c + 4 * ew - diag - ew2 + 0.5f * ns2) / 8 : ew / 2;
-        v[b] = sharp ? (5 * c + 4 * ns - diag - ns2 + 0.5f * ew2) / 8 : ns / 2;
-        h[a] = hEw, h[b] = hNs;
-      } else {
-        const int b = 2 - int(here);
-        v[1] = sharp ? (4 * c + 2 * (ew + ns) - ew2 - ns2) / 8 : (ew + ns) / 4;
-        v[b] = sharp ? (6 * c + 2 * diag - 1.5f * (ew2 + ns2)) / 8 : diag / 4;
-        h[1] = hEw || hNs, h[b] = hDiag;
-      }
+      float* p = &rgb[3 * (size_t(y) * W + x)];
+      const float c = at(0, x);
+      const int s = site(y, x);
+      p[s] = c;
+      if (s == 1) continue;
+      const float n = at(-1, x), d = at(1, x), l = at(0, x - 1), r = at(0, x + 1);
+      const float across = 0.5f * (std::abs(at(-1, x - 1) - at(-1, x + 1)) + std::abs(at(1, x - 1) - at(1, x + 1))) + std::abs(l - r);
+      const float along = 0.5f * (std::abs(at(-1, x - 1) - at(1, x - 1)) + std::abs(at(-1, x + 1) - at(1, x + 1))) + std::abs(n - d);
+      float sum = 0, total = 0;
+      auto estimate = [&](float near, float same, float far, float change) {
+        const float g = change + std::abs(c - same) + std::abs(near - far), w = 1 / (1e-4f + g * g);
+        sum += w * (near + 0.5f * (c - same)), total += w;
+      };
+      estimate(n, at(-2, x), at(-3, x), along);
+      estimate(d, at(2, x), at(3, x), along);
+      estimate(l, at(0, x - 2), at(0, x - 3), across);
+      estimate(r, at(0, x + 2), at(0, x + 3), across);
+      p[1] = std::clamp(sum / total, std::min({n, d, l, r}), std::max({n, d, l, r}));
+    }
+  }
+  // Red at blue sites and blue at red sites, from the difference to green on the diagonals.
+  for (int y = 0; y < H; ++y) {
+    rows(y);
+    for (int x = 0; x < W; ++x) {
+      const int s = site(y, x);
+      if (s == 1) continue;
+      float* p = &rgb[3 * (size_t(y) * W + x)];
+      const float falling = std::abs(at(-1, x - 1) - at(1, x + 1)), rising = std::abs(at(-1, x + 1) - at(1, x - 1));
+      float sum = 0, total = 0;
+      for (int dy = -1; dy <= 1; dy += 2)
+        for (int dx = -1; dx <= 1; dx += 2) {
+          const float g = full(dy, x + dx, 1), w = 1 / (1e-3f + std::abs(p[1] - g) + (dy == dx ? falling : rising));
+          sum += w * (at(dy, x + dx) - g), total += w;
+        }
+      p[2 - s] = p[1] + sum / total;
+    }
+  }
+  // Both at green sites, from the four neighbours. Also marks values that rest on clipped samples.
+  for (int y = 0; y < H; ++y) {
+    rows(y);
+    for (int x = 0; x < W; ++x) {
       const size_t i = size_t(y) * W + x;
-      for (int k = 0; k < 3; ++k) rgb[3 * i + k] = v[k];
+      float* p = &rgb[3 * i];
+      const int s = site(y, x);
+      const bool hSide = hot(0, x - 1) || hot(0, x + 1), hUp = hot(-1, x) || hot(1, x);
+      bool h[3];
+      h[s] = hot(0, x);
+      if (s != 1) {
+        h[1] = hSide || hUp;
+        h[2 - s] = hot(-1, x - 1) || hot(-1, x + 1) || hot(1, x - 1) || hot(1, x + 1);
+      } else {
+        const int beside = site(y, x + 1);
+        h[beside] = hSide, h[2 - beside] = hUp;
+        const float along = std::abs(full(-1, x, 1) - full(1, x, 1)), across = std::abs(full(0, x - 1, 1) - full(0, x + 1, 1));
+        float sum[2]{}, total = 0;
+        auto use = [&](int dy, int xx, float change) {
+          const float g = full(dy, xx, 1), w = 1 / (1e-3f + std::abs(p[1] - g) + change);
+          sum[0] += w * (full(dy, xx, 0) - g), sum[1] += w * (full(dy, xx, 2) - g), total += w;
+        };
+        use(-1, x, along), use(1, x, along), use(0, x - 1, across), use(0, x + 1, across);
+        p[0] = p[1] + sum[0] / total, p[2] = p[1] + sum[1] / total;
+      }
       clip[i] = uint8_t(h[0] | h[1] << 1 | h[2] << 2);
     }
   }
+  for (size_t i = 0; i < rgb.size(); ++i) rgb[i] *= white[i % 3];
 }
 
 namespace {

@@ -51,9 +51,22 @@ At mid grey, granularity through a 48 µm circle is 0.008 for red and green and 
 
 Checked by eye on a campfire RAW file and two Pexels portraits. Underexposing by a stop and printing lighter gives milky, grey blacks. Underexposing and pushing keeps the blacks and adds contrast. This is the comparison the specification calls decisive, and the three results differ in the expected ways. The curves are synthetic, so it shows consistency and not that a real film does this.
 
+## Edge colour, fixed on 1 January 2027
+
+The first full-size prints showed thin orange lines, one or two pixels wide, around flames. The cause was in reading the RAW file. The demosaicing shared green detail with red and blue before white balance, and this sensor's blue reads 0.35 of green in white light, so blue was corrected almost three times too much.
+
+It now balances first and follows edges. Six Pexels pictures, halved in size and sampled through a synthetic sensor with those sensitivities, measured against the originals:
+
+| Method | Error (PSNR) | False colour, 99th percentile of 255 |
+| --- | --- | --- |
+| Before | 29.5 to 36.5 dB | 25 to 61 |
+| Balanced first | 32.3 to 39.2 dB | 14 to 41 |
+| Balanced and edge-following, now used | 35.6 to 43.1 dB | 10 to 28 |
+
+These tests had no noise and no clipping. Opening a RAW file takes about 0.1 s longer. Fine repeating detail such as fabric can still show some false colour. The timings above were measured before this change, which does not touch the grain.
+
 ## Limits
 
-- **Thin orange or yellow lines at the edge of very bright areas**, one or two pixels wide, visible only at full size. They come from the simple demosaicing of Phase 1, where blue swings between neighbouring pixels at steep edges, and not from the grain.
 - Light still reaches the film through a fitted matrix, and the print through a sampled table (65³ here, 33³ in the preview). Direct spectral versions of both, and the inspector, are left for Phase 2b.
 - Grains have no depth in the emulsion, and the layers do not influence each other.
 - The enlarger blur is applied to dye instead of light, which is close for small differences only.

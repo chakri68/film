@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
   auto engine = [&](const Files& f) { return Engine(loadProfiles(f, true), calibrationFromJson(f.at("print-calibration.json"))); };
   const Engine e = engine(files);
 
-  // --- demosaicing: a plane per channel is recovered exactly, also at the borders' inner side
+  // --- demosaicing: a plane per channel is recovered exactly, and nearly so at the borders
   {
     const int W = 24, H = 18;
     auto plane = [](int c, int x, int y) { return 0.2f + 0.1f * c + 0.004f * x + 0.002f * y; };
@@ -36,12 +36,35 @@ int main(int argc, char** argv) {
       std::vector<uint8_t> hot(W * H), clip;
       for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) m[y * W + x] = plane(int(cfa[(y & 1) * 2 + (x & 1)]), x, y);
-      demosaic(m, hot, cfa, W, H, rgb, clip);
-      double worst = 0;
-      for (int y = 2; y < H - 2; ++y)
-        for (int x = 2; x < W - 2; ++x)
-          for (int c = 0; c < 3; ++c) worst = std::max(worst, double(std::abs(rgb[(y * W + x) * 3 + c] - plane(c, x, y))));
-      CHECK(worst < 1e-5, "%g", worst);
+      demosaic(m, hot, cfa, {1, 1, 1}, W, H, rgb, clip);
+      double inside = 0, border = 0;  // the outer pixels see mirrored neighbours
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+          for (int c = 0; c < 3; ++c) {
+            double& worst = x >= 4 && y >= 4 && x < W - 4 && y < H - 4 ? inside : border;
+            worst = std::max(worst, double(std::abs(rgb[(y * W + x) * 3 + c] - plane(c, x, y))));
+          }
+      CHECK(inside < 1e-6 && border < 0.01, "%g %g", inside, border);
+    }
+  }
+  // --- a grey edge stays grey, on a camera whose blue is much weaker than its green
+  {
+    const int W = 96, H = 96;
+    const Vec neutral{0.79, 1, 0.35};
+    for (double angle : {0.0, 0.2, 0.7854, 1.2, 1.5708}) {
+      std::vector<float> m(W * H), rgb;
+      std::vector<uint8_t> hot(W * H), clip;
+      const std::array cfa{Site::R, Site::G, Site::G, Site::B};
+      auto light = [&](int x, int y) { return 0.05 + 0.75 / (1 + std::exp(-2 * ((x - 48) * std::cos(angle) + (y - 48) * std::sin(angle)))); };
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) m[y * W + x] = float(light(x, y) * neutral[int(cfa[(y & 1) * 2 + (x & 1)])]);
+      demosaic(m, hot, cfa, neutral, W, H, rgb, clip);
+      double colour = 0;
+      for (int y = 4; y < H - 4; ++y)
+        for (int x = 4; x < W - 4; ++x)
+          for (int c = 0; c < 3; c += 2) colour = std::max(colour, std::abs(rgb[3 * (y * W + x) + c] / neutral[c] - rgb[3 * (y * W + x) + 1]));
+      std::printf("grey edge at %2.0f degrees: false colour at most %.3f of a 0.75 step\n", angle * 57.3, colour);
+      CHECK(colour < 0.1, "%g", colour);
     }
   }
   // --- a synthetic lamp: known light, then clipped like a sensor

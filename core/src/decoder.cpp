@@ -339,7 +339,7 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
     if (bayer) {
       std::array<Site, 4> pattern;
       for (int i = 0; i < 4; ++i) pattern[i] = cfa[i] == 'R' ? Site::R : cfa[i] == 'B' ? Site::B : Site::G;
-      demosaic(flat, flatClip, pattern, W, H, rgb, clip);
+      demosaic(flat, flatClip, pattern, neutral, W, H, rgb, clip);
       std::vector<float>().swap(flat);
     } else {
       rgb.swap(flat), clip.swap(flatClip);

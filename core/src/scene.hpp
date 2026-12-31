@@ -27,8 +27,9 @@ Scene sceneFromSrgb(const uint8_t* rgba, int width, int height);
 std::array<double, 2> gateMm(int width, int height);  // exposed width, height
 
 enum class Site : uint8_t { R, G, B };
-// Malvar-He-Cutler demosaicing with mirrored borders; plain averaging next to clipped samples.
-void demosaic(const std::vector<float>& mosaic, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa,
+// Edge-following demosaicing with mirrored borders. `neutral` is the camera's response to white.
+// The mosaic is used as working space and is not usable afterwards.
+void demosaic(std::vector<float>& mosaic, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa, const Vec& neutral,
               int width, int height, std::vector<float>& rgb, std::vector<uint8_t>& clip);
 
 // Estimated light for one clipped pixel, replacing the recorded camera RGB.
