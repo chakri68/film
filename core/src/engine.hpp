@@ -13,7 +13,7 @@ double transmission(double density);  // 10^-density
 struct PrintTransform {
   int n = 0;
   Vec3 low{}, scale{};
-  std::vector<float> grid;  // n^3 x 3
+  std::vector<float> grid;  // n^3 x 3, and one unused value
   void apply(const float* dyes, float* rgb) const;
 };
 struct LayerFit {

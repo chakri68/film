@@ -217,6 +217,63 @@ int main(int argc, char** argv) {
     CHECK(std::abs(tone[0] - tone[1]) < 1e-3, "%g %g", tone[0], tone[1]);
   }
   lap("rules");
+  // --- the preview's grain against drawn grains at the same pixel size
+  {
+    struct Texture { Vec3 mean{}, sd{}, beside{}; };
+    auto texture = [](const std::vector<uint8_t>& px, int stride, Region r) {
+      Texture t;
+      const double n = double(r.width) * r.height, pairs = double(r.width - 1) * r.height;
+      for (int c = 0; c < 3; ++c) {
+        auto at = [&](int x, int y) { return double(px[4 * (size_t(r.y + y) * stride + r.x + x) + c]); };
+        for (int y = 0; y < r.height; ++y) for (int x = 0; x < r.width; ++x) t.mean[c] += at(x, y) / n;
+        for (int y = 0; y < r.height; ++y)
+          for (int x = 0; x < r.width; ++x) {
+            const double v = at(x, y) - t.mean[c];
+            t.sd[c] += v * v / n;
+            if (x + 1 < r.width) t.beside[c] += v * (at(x + 1, y) - t.mean[c]) / pairs;
+          }
+        t.beside[c] /= std::max(1e-9, t.sd[c]), t.sd[c] = std::sqrt(t.sd[c]);
+      }
+      return t;
+    };
+    for (double level : {0.02, 0.18, 0.7}) {
+      Scene t = s;
+      t.width = 1024, t.height = 683;
+      t.rgb.resize(size_t(1024) * 683 * 3), t.clip.assign(size_t(1024) * 683, 0);
+      for (size_t i = 0; i < t.rgb.size(); ++i) t.rgb[i] = float(level * s.neutral[i % 3]);
+      Darkroom q(e);
+      q.setScene(t, "even" + std::to_string(level));
+      for (const char* process : {"normal", "push-one"}) {
+        Json j = recipe();
+        j["process"] = process;
+        const Region r{400, 300, 96, 96};
+        q.render(j, 1024);
+        const Texture fast = texture(q.pixels(), 1024, {0, 0, 1024, 683});
+        q.beginReference(j, 1024, r);
+        renderAll(q);
+        const Texture drawn = texture(q.referencePixels(), 96, {0, 0, 96, 96});
+        std::printf("preview grain, level %.2f %-8s  mean %.1f %.1f %.1f / %.1f %.1f %.1f  sd %.2f %.2f %.2f / %.2f %.2f %.2f  neighbours %.2f %.2f %.2f / %.2f %.2f %.2f (preview / drawn)\n", level, process,
+                    fast.mean[0], fast.mean[1], fast.mean[2], drawn.mean[0], drawn.mean[1], drawn.mean[2], fast.sd[0], fast.sd[1], fast.sd[2], drawn.sd[0], drawn.sd[1], drawn.sd[2],
+                    fast.beside[0], fast.beside[1], fast.beside[2], drawn.beside[0], drawn.beside[1], drawn.beside[2]);
+        for (int c = 0; c < 3; ++c) {
+          CHECK(std::abs(fast.mean[c] - drawn.mean[c]) < 1);
+          CHECK(std::abs(fast.sd[c] / drawn.sd[c] - 1) < 0.1);
+          CHECK(std::abs(fast.beside[c] - drawn.beside[c]) < 0.06);
+        }
+      }
+    }
+    // The pattern belongs to the film: it stays while settings change, and a new seed changes it.
+    Json j = recipe();
+    const std::string first = d.render(j, 1024)["printPixels"];
+    j["seed"] = 5;
+    CHECK(d.render(j, 1024)["printPixels"] != first);
+    CHECK(d.render(recipe(), 1024)["printPixels"] == first);
+    d.setPreviewGrain(false);
+    const std::string smooth = d.render(recipe(), 1024)["printPixels"];
+    CHECK(smooth != first && d.render(j, 1024)["printPixels"] == smooth);
+    d.setPreviewGrain(true);
+  }
+  lap("preview grain");
   // --- sample convergence on identical grains, Experiment 3
   struct Look { double light, sd, amount; };
   auto look = [&](Darkroom& d, Region r, const char* process, int samples, uint32_t seed, bool grain = true) {

@@ -259,7 +259,7 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   const int w = preview_.width, h = preview_.height;
   const std::string size = std::to_string(w) + "x" + std::to_string(h);
   const std::vector<float>& layers = preview_.layers;
-  const std::string identity = lightKey(sceneId_, r) + "|" + Json(r.exposureEV).dump() + "|" + r.process, negativeKey = identity + "|" + size;
+  const std::string identity = lightKey(sceneId_, r) + "|" + Json(r.exposureEV).dump() + "|" + r.process, negativeKey = identity + "|" + size + "|" + std::to_string(r.seed);
   if (negativeKey != negativeKey_) {
     const Preset& preset = engine_.profiles().presets.at(r.process);
     constexpr int kSteps = 4096;
@@ -274,6 +274,29 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
         table[c][i] = float(preset.fogDye[c] + curve(curve.start() + (curve.end() - curve.start()) * i / kSteps));
       table[c][kSteps + 1] = table[c][kSteps];
     }
+    // How much the dye varies from pixel to pixel, from the grains that share one.
+    std::array<std::vector<float>, 3> spread;
+    if (previewGrain_) {
+      const double pitch = gateMm(w, h)[0] * 1000 / w, lens = engine_.profiles().lensSigmaUm;
+      if (const std::string key = size + "|" + std::to_string(r.seed); key != coarseKey_) {
+        std::array<double, 3> sigma;
+        for (int c = 0; c < 3; ++c) sigma[c] = std::hypot(lens, grain_.cloudSigma(c, "normal"));
+        coarse_ = coarseGrain(r.seed, w, h, pitch, sigma);
+        coarseKey_ = key;
+      }
+      constexpr int kEvery = 32;
+      for (int c = 0; c < 3; ++c) {
+        const Curve& curve = preset.curves[c];
+        spread[c].resize(kSteps + 2);
+        float a = 0;
+        for (int i = 0; i <= kSteps; i += kEvery) {
+          const float b = float(std::sqrt(grain_.variance(c, curve.start() + (curve.end() - curve.start()) * i / kSteps, r.process)) / pitch);
+          for (int k = 0; i && k < kEvery; ++k) spread[c][i - kEvery + k] = a + (b - a) * k / kEvery;
+          a = b;
+        }
+        spread[c][kSteps] = spread[c][kSteps + 1] = a;
+      }
+    }
     const float gain = float(std::exp2(r.exposureEV));
     negative_.resize(layers.size());
     for (size_t i = 0; i < layers.size(); i += 3)
@@ -282,6 +305,7 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
         t = std::clamp(t, 0.f, float(kSteps));
         int k = int(t);
         negative_[i + c] = table[c][k] + (t - k) * (table[c][k + 1] - table[c][k]);
+        if (previewGrain_) negative_[i + c] = std::max(0.f, negative_[i + c] + spread[c][k] * coarse_[i + c]);
       }
     negativePixels_ = fingerprint(negative_.data(), negative_.size() * sizeof(float));
     negativeKey_ = negativeKey;

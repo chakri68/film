@@ -60,6 +60,7 @@ class Darkroom {
   void setScene(Scene s, std::string id);
   // Renders at most longEdge pixels on the long side, never enlarging.
   // Returns {width, height, negative, negativePixels, print, computed, milliseconds, ...}.
+  // Has grain of the right strength for its pixel size, without drawing single grains.
   // A draft samples the print model more coarsely, for use while a control is moving.
   Json render(const Json& recipe, int longEdge, bool draft = false);
 
@@ -77,6 +78,7 @@ class Darkroom {
   const std::vector<uint8_t>& referencePixels() const { return job_.pixels; }  // RGBA
   const std::vector<float>& referenceDyes() const { return job_.dyes; }
   const GrainModel& grain() const { return grain_; }
+  void setPreviewGrain(bool on) { previewGrain_ = on, negativeKey_ = pixelsKey_ = ""; }  // on unless a smooth print is wanted
 
   const std::vector<uint8_t>& pixels() const { return pixels_; }  // RGBA
   const std::vector<float>& layers() const { return preview_.layers; }
@@ -112,7 +114,9 @@ class Darkroom {
   std::vector<Extension> extension_;
   Light preview_, full_;
   Job job_;
-  std::vector<float> negative_;
+  bool previewGrain_ = true;
+  std::string coarseKey_;
+  std::vector<float> coarse_, negative_;
   PrintTransform transform_, fineTransform_;  // for previews and for reference jobs
   std::vector<uint8_t> pixels_;
 };

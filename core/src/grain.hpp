@@ -26,6 +26,7 @@ class GrainModel {
   }
   double mean(int layer, double logH, const std::string& process) const;      // dye amount above fog
   double variance(int layer, double logH, const std::string& process) const;  // times area, amount^2 x um^2
+  double cloudSigma(int layer, const std::string& process) const;  // typical spread of a dye cloud along one axis, um
   double worstError() const { return worst_; }  // of the mean against the curves, dye amount
   double maxRadius() const { return maxRadius_; }  // over every process
   std::array<std::vector<GrainClass>, 3> layers;
@@ -60,4 +61,8 @@ struct Grain {
 // Adds every developed grain that touches the plane. `seen` is for tests.
 void depositGrains(const GrainModel& m, const std::string& process, double cloudScale, int layer, uint32_t seed,
                    const LightPlane& light, DyePlane& out, std::vector<Grain>* seen = nullptr);
+// Grain seen in pixels far larger than a grain, where only the sum over many matters. Values average 0
+// with a variance near 1 before softening, three layers per pixel, and depend only on the seed and size, so
+// the pattern stays put while settings change. `sigmaUm` softens each layer as clouds and lens do.
+std::vector<float> coarseGrain(uint32_t seed, int width, int height, double pitch, const std::array<double, 3>& sigmaUm);
 }  // namespace darkroom

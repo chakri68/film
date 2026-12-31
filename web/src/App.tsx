@@ -170,7 +170,7 @@ export function App() {
       report(finished ? "done" : { done: 0, total: 1, milliseconds: 0 });
       if (finished) paint(target, finished);
       else if (target && preview) {
-        // The grain-free preview, enlarged, stands in until the grain is ready.
+        // The small preview, enlarged, stands in until the grain is ready.
         const [fw, fh] = info.frame.map((side) => side * enlarged);
         const left = Math.min(Math.max(x, 0), fw - w), top = Math.min(Math.max(y, 0), fh - h);
         (target.width = w), (target.height = h);
@@ -449,7 +449,7 @@ export function App() {
             <button type="button" id="save-print" disabled={!settled} onClick={savePrint}>Save small</button>
             <button type="button" id="save-recipe" disabled={!settled} onClick={saveRecipe}>Save recipe</button>
           </div>
-          <p className="note">Grain shows in close-ups and full-size prints, not in the small preview. Full size can take several minutes. Files stay on this computer.</p>
+          <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and full-size prints draw every grain. Full size can take several minutes. Files stay on this computer.</p>
         </footer>
       </aside>
     </main>

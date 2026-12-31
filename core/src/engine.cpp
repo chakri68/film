@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace darkroom {
@@ -254,7 +255,7 @@ PrintTransform Engine::printTransform(double ev, const Vec3& cmy, Display mode, 
   const Preset& preset = p_.presets.at(process);
   PrintTransform t;
   t.n = n;
-  t.grid.resize(size_t(n) * n * n * 3);
+  t.grid.resize(size_t(n) * n * n * 3 + 1);
   std::vector<double> film(size_t(3) * n * kBands);
   for (int c = 0; c < 3; ++c) {
     t.low[c] = preset.fogDye[c] + preset.curves[c].front();
@@ -300,22 +301,34 @@ PrintTransform Engine::printTransform(double ev, const Vec3& cmy, Display mode, 
       }
   return t;
 }
+// Three colours at once and without jumps: grain makes the values of neighbours unpredictable.
 void PrintTransform::apply(const float* dyes, float* rgb) const {
-  int i[3];
-  float f[3];
-  for (int c = 0; c < 3; ++c) {
-    float v = std::clamp(float((dyes[c] - low[c]) * scale[c]), 0.f, float(n - 1));
-    i[c] = std::min(int(v), n - 2);
-    f[c] = v - i[c];
-  }
+  typedef float Four __attribute__((vector_size(16)));
+  auto load = [](const float* p) {
+    Four v;
+    std::memcpy(&v, p, sizeof v);  // the fourth value is not used; `grid` has one to spare at its end
+    return v;
+  };
+  auto within = [](Four v, Four most) {
+    const Four zero{};
+    v = v < zero ? zero : v;
+    return v > most ? most : v;
+  };
+  const float end = float(n - 1), last = float(n - 2);
+  const Four v = within(Four{float((dyes[0] - low[0]) * scale[0]), float((dyes[1] - low[1]) * scale[1]), float((dyes[2] - low[2]) * scale[2]), 0}, Four{end, end, end, end});
+  const Four cell = within(v, Four{last, last, last, last});
+  const int i[3] = {int(cell[0]), int(cell[1]), int(cell[2])};
+  const float f[3] = {v[0] - i[0], v[1] - i[1], v[2] - i[2]};
   const float* p = &grid[((size_t(i[0]) * n + i[1]) * n + i[2]) * 3];
   const size_t dr = size_t(n) * n * 3, dg = size_t(n) * 3;
-  for (int c = 0; c < 3; ++c, ++p) {
-    float a = p[0] + f[2] * (p[3] - p[0]), b = p[dg] + f[2] * (p[dg + 3] - p[dg]);
-    float d = p[dr] + f[2] * (p[dr + 3] - p[dr]), e = p[dr + dg] + f[2] * (p[dr + dg + 3] - p[dr + dg]);
-    a += f[1] * (b - a), d += f[1] * (e - d);
-    rgb[c] = std::clamp(a + f[0] * (d - a), 0.f, 1.f);
-  }
+  auto along = [&](const float* q) {
+    const Four a = load(q);
+    return a + f[2] * (load(q + 3) - a);
+  };
+  Four a = along(p), d = along(p + dr);
+  a += f[1] * (along(p + dg) - a), d += f[1] * (along(p + dr + dg) - d);
+  const Four out = within(a + f[0] * (d - a), Four{1, 1, 1, 1});
+  for (int c = 0; c < 3; ++c) rgb[c] = out[c];
 }
 
 Json wedge(const Engine& e, const std::string& process) {

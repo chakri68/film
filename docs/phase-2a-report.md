@@ -2,7 +2,7 @@
 
 31 December 2026. AMD Ryzen 7 5800U (8 cores), Linux, Chrome 159 and Playwright Firefox 162.0.1.
 
-Film is now made of individual grains. Each has a place on the film, a size, a sensitivity and a fixed chance of developing. Close-ups and full-size prints use them. The small live preview does not, and says so.
+Film is now made of individual grains. Each has a place on the film, a size, a sensitivity and a fixed chance of developing. Close-ups and full-size prints use them. The small live preview did not at this stage; see `preview-grain.md`.
 
 ## Measurements
 

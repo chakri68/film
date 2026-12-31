@@ -208,6 +208,7 @@ int main(int argc, char** argv) {
     Scene grey = lamp(0, false);
     for (size_t i = 0; i < grey.rgb.size(); ++i) grey.rgb[i] = float(0.18 * grey.neutral[i % 3]);
     d.setScene(grey, "grey");
+    d.setPreviewGrain(false);
     d.render(recipe(), 360);
     auto px = d.pixels();
     CHECK(std::abs(px[0] - px[1]) <= 2 && std::abs(px[1] - px[2]) <= 2 && px[1] > 110 && px[1] < 122, "%d %d %d", px[0], px[1], px[2]);
@@ -217,6 +218,7 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> grey(64 * 32 * 4, 118);
     grey[0] = 255;
     Darkroom d(e);
+    d.setPreviewGrain(false);
     Json m = d.openPicture(grey.data(), 64, 32), r = recipe();
     CHECK(m["approximate"] == true && !m["warnings"].empty() && m["clipping"]["count"][0] == 1);
     r["source"]["balance"] = "as-shot";

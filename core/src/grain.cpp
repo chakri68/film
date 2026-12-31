@@ -1,5 +1,6 @@
 #include "grain.hpp"
 
+#include <bit>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -150,6 +151,54 @@ double GrainModel::variance(int layer, double logH, const std::string& process) 
   double s = 0;
   for (auto& g : layers[layer]) s += g.perUm2 * g.dye * g.dye * dyeSquare_ * g.develops.at(process) * activation(float(logH - g.logH));
   return s;
+}
+
+double GrainModel::cloudSigma(int layer, const std::string& process) const {
+  double s = 0, total = 0;
+  for (auto& g : layers[layer]) {
+    const double weight = g.perUm2 * g.dye * g.dye * g.develops.at(process);
+    s += weight * g.radius * g.radius / 3, total += weight;
+  }
+  return total > 0 ? std::sqrt(s / total) : 0;
+}
+std::vector<float> coarseGrain(uint32_t seed, int width, int height, double pitch, const std::array<double, 3>& sigmaUm) {
+  std::vector<float> out(size_t(width) * height * 3);
+  Random random{mix(seed, 0x70726576)};
+  const float scale = float(1 / std::sqrt(16 + 1.0 / 12));
+  for (float& v : out) {  // 64 coin flips, smoothed by one step: close to a bell curve and the same everywhere
+    const int heads = std::popcount(random.next());
+    v = (float(heads - 32) + float(random.next() >> 40) * 0x1p-24f - 0.5f) * scale;
+  }
+  // The share of a pixel's dye that blur carries over each side, for blur much smaller than the pixel.
+  std::array<float, 3> side;
+  for (int c = 0; c < 3; ++c) side[c] = float(std::min(0.25, 0.2821 * sigmaUm[c] / pitch));
+  const size_t row = size_t(width) * 3;
+  auto soften = [&](size_t count, size_t from, size_t step) {
+    float before[3], here[3];
+    for (int c = 0; c < 3; ++c) before[c] = here[c] = out[from + c];
+    for (size_t i = 0; i < count; ++i) {
+      float* p = &out[from + i * step];
+      const float* q = i + 1 < count ? p + step : p;
+      for (int c = 0; c < 3; ++c) {
+        here[c] = p[c];
+        const float after = q[c];
+        p[c] = here[c] + side[c] * (before[c] + after - 2 * here[c]);
+        before[c] = here[c];
+      }
+    }
+  };
+  for (int y = 0; y < height; ++y) soften(width, y * row, 3);
+  std::vector<float> above(out.begin(), out.begin() + row);
+  for (int y = 0; y < height; ++y) {
+    float* p = &out[y * row];
+    const float* below = y + 1 < height ? p + row : p;
+    for (size_t i = 0; i < row; ++i) {
+      const float now = p[i];
+      p[i] = now + side[i % 3] * (above[i] + below[i] - 2 * now);
+      above[i] = now;
+    }
+  }
+  return out;
 }
 
 // Positions are taken from the corner of the frame, never of a tile, so that rounding cannot make
