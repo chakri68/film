@@ -1,7 +1,10 @@
 #pragma once
+#include <memory>
+
 #include "decoder.hpp"
 #include "engine.hpp"
 #include "grain.hpp"
+#include "light.hpp"
 
 namespace darkroom {
 struct Recipe {
@@ -86,7 +89,7 @@ class Darkroom {
     std::string key;
     int width = 0, height = 0;
     std::vector<float> layers;
-    double addedEnergy = 0, negativeShare = 0;
+    double addedEnergy = 0, outsideShare = 0;
   };
   struct Job {
     FrameJob frame;
@@ -98,10 +101,11 @@ class Darkroom {
   // Brings a light stage up to date. Returns what had to be computed.
   Json prepareLight(const Recipe& r, int longEdge, Light& light);
   void prepareFineTransform(const Recipe& r);
-  void buildLayers(const Recipe& r, Light& light) const;
+  void buildLayers(const Recipe& r, Light& light);
   void scatter(Light& light) const;
   Engine engine_;
   GrainModel grain_;
+  std::shared_ptr<const SpectralLight> spectral_;  // built with the first photograph; tile helpers never need it
   Decoded decoded_;
   Scene scene_;
   std::string sceneId_, extensionKey_, negativeKey_, transformKey_, fineTransformKey_, pixelsKey_, negativePixels_;

@@ -144,7 +144,7 @@ void Darkroom::setScene(Scene s, std::string id) {
   job_ = {};
 }
 
-void Darkroom::buildLayers(const Recipe& r, Light& light) const {
+void Darkroom::buildLayers(const Recipe& r, Light& light) {
   const int width = light.width, height = light.height;
   auto& layers = light.layers;
   // Area average of camera RGB, with any estimated highlights in place of clipped values.
@@ -192,21 +192,18 @@ void Darkroom::buildLayers(const Recipe& r, Light& light) const {
 
   Mat m = scene_.toXyz;
   if (r.asShot) m = multiply(adaptation(multiply(scene_.toXyz, scene_.neutral), engine_.balanceWhite()), m);
-  m = multiply(engine_.layerFit().matrix, m);
   float k[3][3];
   const double gain = std::exp2(scene_.baselineEV);
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) k[i][j] = float(m[i][j] * gain);
-  size_t below = 0;
+  if (!spectral_) spectral_ = std::make_shared<SpectralLight>(engine_);
+  size_t outside = 0;
   for (size_t i = 0; i < layers.size(); i += 3) {
     const float a = layers[i], b = layers[i + 1], c = layers[i + 2];
-    for (int j = 0; j < 3; ++j) {
-      float v = k[j][0] * a + k[j][1] * b + k[j][2] * c;
-      below += v <= 0;
-      layers[i + j] = v;
-    }
+    const float xyz[3] = {k[0][0] * a + k[0][1] * b + k[0][2] * c, k[1][0] * a + k[1][1] * b + k[1][2] * c, k[2][0] * a + k[2][1] * b + k[2][2] * c};
+    outside += !spectral_->apply(xyz, &layers[i]);
   }
-  light.negativeShare = double(below) / layers.size();
+  light.outsideShare = double(outside) / (layers.size() / 3);
 }
 
 void Darkroom::scatter(Light& light) const {
@@ -311,7 +308,7 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   return {{"draft", draft}, {"width", w}, {"height", h}, {"gateMm", gateMm(scene_.width, scene_.height)}, {"frame", {scene_.width, scene_.height}},
           {"negative", id(identity)}, {"negativePixels", negativePixels_}, {"print", id(identity + "|" + printSettings)},
           {"printPixels", fingerprint(pixels_.data(), pixels_.size())}, {"computed", computed},
-          {"addedLight", preview_.addedEnergy}, {"outOfRangeShare", preview_.negativeShare},
+          {"addedLight", preview_.addedEnergy}, {"outOfRangeShare", preview_.outsideShare},
           {"milliseconds", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()}};
 }
 

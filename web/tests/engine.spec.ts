@@ -139,6 +139,9 @@ test("recipes with mistakes leave the print alone", async ({ page }) => {
   const other = { ...good, resolved: { ...good.resolved!, profiles: { ...good.resolved!.profiles, "enlarger.json": "old" } } };
   await page.setInputFiles("#recipe", asFile("old.json", JSON.stringify(other)));
   await expect(problem(page)).toContainText("different profiles (enlarger.json)");
+  await page.setInputFiles("#recipe", asFile("older.json", JSON.stringify({ ...good, engineVersion: "0.1.0" })));
+  await expect(problem(page)).toContainText("another version of the darkroom");
+  expect((await savedRecipe(page)).engineVersion).toBe(good.engineVersion);
 });
 
 test("fast dragging ends on the newest value", async ({ page }) => {

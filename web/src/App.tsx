@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
 import type { Manifest, Picture, Progress, RenderInfo } from "./protocol";
-import { CLOSE_UP, CLOSE_UP_FRAME, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
+import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
 
 interface Photo {
   name: string;
@@ -135,7 +135,7 @@ export function App() {
   // A recipe only applies to the photo it was made from.
   const adopt = useCallback(
     async (opened: Recipe) => {
-      const saved = { ...opened, seed: opened.seed ?? SEED };
+      const saved = { ...opened, engineVersion: ENGINE, seed: opened.seed ?? SEED };
       // The engine checks every value before the controls or the current print change.
       const checked = await call({ type: "render", recipe: saved, longEdge: LONG_EDGE, draft: false });
       if (!checked.ok) {
@@ -145,7 +145,11 @@ export function App() {
       const changed = Object.entries(saved.resolved?.profiles ?? {}).filter(([name, hash]) => profiles.current[name] !== hash);
       setAwaiting(undefined);
       setRecipe(saved);
-      setProblem(changed.length ? `This recipe was saved with different profiles (${changed.map(([n]) => n).join(", ")}). The print will not match.` : "");
+      const reasons = [
+        ...(changed.length ? [`with different profiles (${changed.map(([n]) => n).join(", ")})`] : []),
+        ...(opened.engineVersion !== ENGINE ? ["by another version of the darkroom"] : []),
+      ];
+      setProblem(reasons.length ? `This recipe was saved ${reasons.join(" and ")}. The print will not match exactly.` : "");
       void render(saved, false);
       return true;
     },
