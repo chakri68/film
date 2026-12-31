@@ -1,0 +1,39 @@
+{
+ "schema": "developer@1",
+ "id": "developer@1",
+ "presets": {
+  "normal": {
+   "curve": "normal",
+   "experimental": false,
+   "developFraction": 0.75,
+   "cloudScale": 1.0,
+   "fogDye": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "push-one": {
+   "curve": "push-one",
+   "experimental": true,
+   "developFraction": 0.9,
+   "cloudScale": 1.08,
+   "fogDye": [
+    0.02,
+    0.02,
+    0.03
+   ]
+  },
+  "pull-one": {
+   "curve": "pull-one",
+   "experimental": true,
+   "developFraction": 0.62,
+   "cloudScale": 0.95,
+   "fogDye": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ }
+}

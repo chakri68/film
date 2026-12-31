@@ -1,0 +1,56 @@
+#pragma once
+#include <array>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+namespace darkroom {
+constexpr int kBands = 81;  // 380-780 nm at 5 nm
+constexpr double kStep = 5.0;
+using Spectrum = std::array<double, kBands>;
+using Vec3 = std::array<double, 3>;
+using Json = nlohmann::json;
+using Files = std::map<std::string, Json>;  // file name -> parsed contents
+
+// Monotone cubic (Fritsch-Carlson) through knots, clamped at both ends.
+class Curve {
+ public:
+  Curve() = default;
+  Curve(std::vector<double> x, std::vector<double> y);
+  double operator()(double x) const;
+  double front() const { return y_.front(); }
+  double back() const { return y_.back(); }
+
+ private:
+  std::vector<double> x_, y_, m_;
+};
+using Curves = std::array<Curve, 3>;
+
+struct Preset {
+  Curves curves;
+  Vec3 fogDye{};
+  bool experimental = false;
+};
+struct Calibration {
+  double exposureLog10 = 0;
+  Vec3 filterCMY{};
+  Vec3 paperWhiteXYZ{}, paperBlackXYZ{};
+  double maxDensity = 0, residual = 0;
+};
+struct Profiles {
+  std::array<Spectrum, 3> filmSens, filmDye, paperSens, paperDye, filters, xyzbar;
+  Spectrum filmBase{}, paperBase{}, lamp{}, d50{};
+  double balanceKelvin = 3200;
+  std::array<double, 2> usableLogH{};
+  std::map<std::string, Preset> presets;
+  Curves paperCurves;
+};
+
+// Every problem found, each naming the file and field. Empty means valid.
+std::vector<std::string> validateProfiles(const Files& files, bool requireCalibration);
+// Throws std::runtime_error listing the problems when the set is invalid.
+Profiles loadProfiles(const Files& files, bool requireCalibration = false);
+Calibration calibrationFromJson(const Json& j);
+Json calibrationToJson(const Calibration& c);
+}  // namespace darkroom

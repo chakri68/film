@@ -1,0 +1,215 @@
+{
+ "schema": "provenance@1",
+ "files": {
+  "night-500t.json": [
+   {
+    "path": "/wavelengths",
+    "class": "assumed",
+    "units": "nm",
+    "uncertainty": "not quantified",
+    "source": "Grid set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/balance",
+    "class": "artistic",
+    "units": "K",
+    "uncertainty": "not quantified",
+    "source": "Nominal tungsten design balance",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/sensitivity",
+    "class": "assumed",
+    "units": "relative, energy, linear",
+    "uncertainty": "not quantified",
+    "source": "Authored Gaussian lobes",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/curves",
+    "class": "artistic",
+    "units": "log10 exposure relative to 18% grey; dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored toe-line-shoulder function",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/usableLogH",
+    "class": "assumed",
+    "units": "log10 exposure",
+    "uncertainty": "not quantified",
+    "source": "Read from the authored curves",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/dye",
+    "class": "assumed",
+    "units": "density per unit dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored lobes with secondary absorption",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/base",
+    "class": "assumed",
+    "units": "density",
+    "uncertainty": "not quantified",
+    "source": "Authored base plus orange mask",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/scatter",
+    "class": "assumed",
+    "units": "um; share of exposure",
+    "uncertainty": "not quantified",
+    "source": "Placeholder until Experiment 2",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/grain",
+    "class": "assumed",
+    "units": "um; log-normal sigma",
+    "uncertainty": "not quantified",
+    "source": "Placeholder until Experiment 3",
+    "rights": "original to this project"
+   }
+  ],
+  "colour-paper.json": [
+   {
+    "path": "/wavelengths",
+    "class": "assumed",
+    "units": "nm",
+    "uncertainty": "not quantified",
+    "source": "Grid set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/sensitivity",
+    "class": "assumed",
+    "units": "relative, energy, linear",
+    "uncertainty": "not quantified",
+    "source": "Authored lobes; peak positions loosely typical of colour paper",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/curves",
+    "class": "artistic",
+    "units": "log10 exposure relative to calibration; dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored. No published exposure-density curve was available",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/dye",
+    "class": "assumed",
+    "units": "density per unit dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored lobes",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/base",
+    "class": "assumed",
+    "units": "density",
+    "uncertainty": "not quantified",
+    "source": "Authored paper white",
+    "rights": "original to this project"
+   }
+  ],
+  "enlarger.json": [
+   {
+    "path": "/wavelengths",
+    "class": "assumed",
+    "units": "nm",
+    "uncertainty": "not quantified",
+    "source": "Grid set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/lamp",
+    "class": "assumed",
+    "units": "relative energy",
+    "uncertainty": "not quantified",
+    "source": "Planck's law at an assumed 3200 K",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/filters",
+    "class": "assumed",
+    "units": "density at unit filtration",
+    "uncertainty": "not quantified",
+    "source": "Authored unit filters",
+    "rights": "original to this project"
+   }
+  ],
+  "developer.json": [
+   {
+    "path": "/presets",
+    "class": "assumed",
+    "units": "fraction; scale; dye amount",
+    "uncertainty": "not quantified",
+    "source": "Synthetic process variants, uncalibrated",
+    "rights": "original to this project"
+   }
+  ],
+  "print-calibration.json": [
+   {
+    "path": "/aimReflectance",
+    "class": "artistic",
+    "units": "fraction of paper white",
+    "uncertainty": "not quantified",
+    "source": "Aim set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/exposureLog10",
+    "class": "fitted",
+    "units": "log10",
+    "uncertainty": "solver residual only",
+    "source": "Solved by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/filterCMY",
+    "class": "fitted",
+    "units": "density",
+    "uncertainty": "solver residual only",
+    "source": "Solved by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/paperWhiteXYZ",
+    "class": "fitted",
+    "units": "XYZ, perfect diffuser Y = 1",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/paperBlackXYZ",
+    "class": "fitted",
+    "units": "XYZ, perfect diffuser Y = 1",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/maxDensity",
+    "class": "fitted",
+    "units": "visual density above paper white",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/residual",
+    "class": "fitted",
+    "units": "XYZ",
+    "uncertainty": "exact",
+    "source": "Solver residual",
+    "rights": "original to this project"
+   }
+  ]
+ }
+}

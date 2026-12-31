@@ -1,0 +1,29 @@
+{
+ "aimReflectance": 0.18,
+ "exposureLog10": 0.8199975311359299,
+ "filterCMY": [
+  0.0,
+  0.5600087586586088,
+  0.9793234961461869
+ ],
+ "for": {
+  "enlarger": "enlarger@1",
+  "paper": "colour-paper@1",
+  "process": "normal",
+  "stock": "night-500t@1"
+ },
+ "id": "print-calibration@1",
+ "maxDensity": 2.1440560380728235,
+ "paperBlackXYZ": [
+  0.0059898585143551165,
+  0.006395301353000582,
+  0.005190641828873674
+ ],
+ "paperWhiteXYZ": [
+  0.8586829793043308,
+  0.8910807295770243,
+  0.7320530050462121
+ ],
+ "residual": 9.930136612989089e-16,
+ "schema": "print-calibration@1"
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws:" />
+    <title>Darkroom feasibility check</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; background: #262626; color: #e6e6e6; margin: 0 auto; padding: 24px; max-width: 1080px; }
+      h2 { font-size: 1rem; margin: 28px 0 8px; }
+      canvas { display: block; max-width: 100%; }
+      [hidden] { display: none !important; }
+      #wedge { width: 100%; height: 96px; }
+      pre { background: #1b1b1b; padding: 12px; overflow: auto; max-height: 420px; font-size: 13px; }
+      button, input { font: inherit; }
+      #status { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <h1>Darkroom feasibility check</h1>
+    <p>Files stay on this computer. Phase 0 decodes RAW files and renders a synthetic grey wedge. It does not make prints yet.</p>
+    <p id="status" role="status">Loading engine…</p>
+    <h2>Grey wedge, −8 to +8 stops: display optimised above, print proof below</h2>
+    <canvas id="wedge" width="33" height="2" style="image-rendering: pixelated"></canvas>
+    <h2><label for="file">Open a RAW file</label></h2>
+    <input id="file" type="file" disabled />
+    <canvas id="preview" hidden></canvas>
+    <pre id="manifest" hidden></pre>
+    <h2>Full-frame load test</h2>
+    <button id="frame" disabled>Render a synthetic 12 MP frame</button>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

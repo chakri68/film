@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Generate the original synthetic profiles. Standard library only.
+
+Every curve here is an authored shape, not a copy of a manufacturer's data.
+print-calibration.json is written by `darkroom calibrate`, not by this script.
+Usage: make_profiles.py OUTPUT_DIR
+"""
+import json, math, pathlib, sys
+
+WL = list(range(380, 781, 5))
+
+# Tuned together so the printed wedge and the paper black stay close to neutral.
+BALANCE = (1.105, 0.705, 0.63, 0.34)  # film red, film blue gamma; paper cyan, yellow shoulder
+
+def r(x): return float(f"{x:.6g}")
+def bump(peak, left, right, amp=1.0):
+    return [amp * math.exp(-0.5 * ((w - peak) / (left if w < peak else right)) ** 2) for w in WL]
+def add(*xs): return [r(sum(v)) for v in zip(*xs)]
+def flat(v): return [v] * len(WL)
+def planck(t):
+    f = lambda nm: (nm * 1e-9) ** -5 / (math.exp(1.4387769e-2 / (nm * 1e-9 * t)) - 1)
+    return [r(f(w) / f(560)) for w in WL]
+def softplus(x): return x + math.log1p(math.exp(-x)) if x > 0 else math.log1p(math.exp(x))
+def s_curve(x, gamma, x0, x1, w):
+    return gamma * w * (softplus((x - x0) / w) - softplus((x - x1) / w))
+def knots(lo, hi, step, fn):
+    n = round((hi - lo) / step)
+    xs = [round(lo + i * step, 6) for i in range(n + 1)]
+    base = fn(xs[0])
+    return {"logH": xs, "dye": [r(fn(x) - base) for x in xs]}
+
+def curves(gamma, shift):
+    # order: red-, green-, blue-sensitive layer
+    per = [(BALANCE[0], 0.0), (1.0, 0.0), (BALANCE[1], 0.0)]
+    return [knots(-3.4, 3.6, 0.1, lambda x, g=g, s=s: s_curve(x, gamma * g, -1.45 + shift + s, 2.5 + shift, 0.17))
+            for g, s in per]
+
+stock = {
+    "schema": "stock@1", "id": "night-500t@1", "wavelengths": {"start": 380, "step": 5, "count": 81},
+    "balance": {"illuminant": "blackbody", "kelvin": 3200},
+    "sensitivity": [add(bump(640, 32, 20)), add(bump(548, 26, 22)), add(bump(450, 30, 24))],
+    "curves": {"normal": curves(0.55, 0.0), "push-one": curves(0.66, -0.12), "pull-one": curves(0.46, 0.08)},
+    "usableLogH": [-1.5, 2.4],
+    "dye": [add(bump(690, 60, 60), bump(440, 40, 50, 0.10)),
+            add(bump(545, 38, 30), bump(430, 40, 40, 0.14)),
+            add(bump(445, 40, 34))],
+    "base": add(flat(0.07), bump(440, 60, 45, 0.68), bump(540, 30, 35, 0.30)),
+    "scatter": {"coreSigmaUm": [4.0, 3.0, 2.5], "haloSigmaUm": [90.0, 60.0, 40.0], "haloShare": [0.035, 0.010, 0.002]},
+    "grain": {"meanRadiusUm": [0.55, 0.5, 0.6], "logSigma": [0.35, 0.35, 0.4], "maxRadiusUm": [2.0, 2.0, 2.2]},
+}
+paper = {
+    "schema": "paper@1", "id": "colour-paper@1", "wavelengths": stock["wavelengths"],
+    # Green and blue layers are faster to offset the orange mask and tungsten lamp.
+    "sensitivity": [add(bump(695, 28, 18)), add(bump(548, 22, 16, 10)), add(bump(475, 35, 14, 25))],
+    "curves": [knots(-1.8, 1.8, 0.05, lambda x, e=e: s_curve(x, 2.6, -0.42, e, 0.09)) for e in (BALANCE[2], 0.46, BALANCE[3])],
+    "dye": [add(bump(655, 48, 55), bump(440, 40, 50, 0.08)),
+            add(bump(547, 36, 30), bump(420, 40, 40, 0.12)),
+            add(bump(445, 45, 36))],
+    "base": [r(0.05 + 0.03 * math.exp(-(w - 380) / 25)) for w in WL],
+}
+enlarger = {
+    "schema": "enlarger@1", "id": "enlarger@1", "wavelengths": stock["wavelengths"],
+    "lamp": planck(3200),
+    "filters": {"cyan": add(bump(680, 55, 80)), "magenta": add(bump(545, 32, 32)), "yellow": add(bump(440, 55, 32))},
+}
+developer = {
+    "schema": "developer@1", "id": "developer@1",
+    "presets": {
+        "normal": {"curve": "normal", "experimental": False, "developFraction": 0.75, "cloudScale": 1.0, "fogDye": [0.0, 0.0, 0.0]},
+        "push-one": {"curve": "push-one", "experimental": True, "developFraction": 0.90, "cloudScale": 1.08, "fogDye": [0.02, 0.02, 0.03]},
+        "pull-one": {"curve": "pull-one", "experimental": True, "developFraction": 0.62, "cloudScale": 0.95, "fogDye": [0.0, 0.0, 0.0]},
+    },
+}
+A = lambda path, units, note, cls="assumed", unc="not quantified": {
+    "path": path, "class": cls, "units": units, "uncertainty": unc, "source": note, "rights": "original to this project"}
+provenance = {"schema": "provenance@1", "files": {
+    "night-500t.json": [
+        A("/wavelengths", "nm", "Grid set by the specification"),
+        A("/balance", "K", "Nominal tungsten design balance", "artistic"),
+        A("/sensitivity", "relative, energy, linear", "Authored Gaussian lobes"),
+        A("/curves", "log10 exposure relative to 18% grey; dye amount", "Authored toe-line-shoulder function", "artistic"),
+        A("/usableLogH", "log10 exposure", "Read from the authored curves"),
+        A("/dye", "density per unit dye amount", "Authored lobes with secondary absorption"),
+        A("/base", "density", "Authored base plus orange mask"),
+        A("/scatter", "um; share of exposure", "Placeholder until Experiment 2"),
+        A("/grain", "um; log-normal sigma", "Placeholder until Experiment 3")],
+    "colour-paper.json": [
+        A("/wavelengths", "nm", "Grid set by the specification"),
+        A("/sensitivity", "relative, energy, linear", "Authored lobes; peak positions loosely typical of colour paper"),
+        A("/curves", "log10 exposure relative to calibration; dye amount", "Authored. No published exposure-density curve was available", "artistic"),
+        A("/dye", "density per unit dye amount", "Authored lobes"),
+        A("/base", "density", "Authored paper white")],
+    "enlarger.json": [
+        A("/wavelengths", "nm", "Grid set by the specification"),
+        A("/lamp", "relative energy", "Planck's law at an assumed 3200 K"),
+        A("/filters", "density at unit filtration", "Authored unit filters")],
+    "developer.json": [A("/presets", "fraction; scale; dye amount", "Synthetic process variants, uncalibrated")],
+    "print-calibration.json": [
+        A("/aimReflectance", "fraction of paper white", "Aim set by the specification", "artistic"),
+        A("/exposureLog10", "log10", "Solved by the engine", "fitted", "solver residual only"),
+        A("/filterCMY", "density", "Solved by the engine", "fitted", "solver residual only"),
+        A("/paperWhiteXYZ", "XYZ, perfect diffuser Y = 1", "Computed by the engine", "fitted", "follows from inputs"),
+        A("/paperBlackXYZ", "XYZ, perfect diffuser Y = 1", "Computed by the engine", "fitted", "follows from inputs"),
+        A("/maxDensity", "visual density above paper white", "Computed by the engine", "fitted", "follows from inputs"),
+        A("/residual", "XYZ", "Solver residual", "fitted", "exact")],
+}}
+out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+for name, data in {"night-500t.json": stock, "colour-paper.json": paper, "enlarger.json": enlarger,
+                   "developer.json": developer, "profile-provenance.json": provenance}.items():
+    (out / name).write_text(json.dumps(data, indent=1) + "\n")
