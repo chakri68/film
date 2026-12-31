@@ -1,6 +1,7 @@
 #pragma once
 #include "decoder.hpp"
 #include "engine.hpp"
+#include "grain.hpp"
 
 namespace darkroom {
 struct Recipe {
@@ -9,6 +10,7 @@ struct Recipe {
   double maxExtensionEV = 3;
   double exposureEV = 0;
   std::string process = "normal";
+  uint32_t seed = 84217;  // which piece of film; recipes from before grain existed have none
   double printEV = 0;
   Vec3 cmy{};
   Display display = Display::Optimised;
@@ -16,10 +18,40 @@ struct Recipe {
 // Checks every field used by this version. Throws std::runtime_error naming the bad one.
 Recipe parseRecipe(const Json& j);
 
+// Part of the finished frame, in its pixels.
+struct Region {
+  int x = 0, y = 0, width = 0, height = 0;
+};
+struct ReferenceOptions {
+  int samples = 16;     // film cells per output pixel: 1, 4, 16 or 64
+  bool grain = true;    // off gives the grain-free average, for comparison
+  bool keepDyes = false;  // also store mean dye amounts per pixel, for measurement
+  bool keepPixels = true;  // off when the tiles are rendered elsewhere
+};
+
+// Everything a tile needs besides the profiles, so that another engine without the photograph can
+// render it to exactly the same result.
+struct FrameJob {
+  Recipe recipe;
+  ReferenceOptions options;
+  int width = 0, height = 0;            // whole frame, output pixels
+  int lightWidth = 0, lightHeight = 0;  // whole frame, pixels of light
+};
+struct TilePatch {
+  Region tile;   // in the output frame
+  Region light;  // the light around it, in the light frame
+  std::vector<float> logH;  // three planes, log10 exposure with the film exposure applied
+};
+struct TileImage {
+  std::vector<uint8_t> pixels;  // RGBA
+  std::vector<float> dyes;
+};
+TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch);
+
 // One open photograph. Each stage is kept under a key of the inputs that affect it.
 class Darkroom {
  public:
-  explicit Darkroom(Engine engine) : engine_(std::move(engine)) {}
+  explicit Darkroom(Engine engine) : engine_(std::move(engine)), grain_(engine_.profiles()) {}
   Json open(const uint8_t* data, size_t size);  // the decoder manifest; the old photo stays on failure
   Json openPicture(const uint8_t* rgba, int width, int height);  // finished sRGB picture, approximate
   void setScene(Scene s, std::string id);
@@ -27,25 +59,58 @@ class Darkroom {
   // Returns {width, height, negative, negativePixels, print, computed, milliseconds, ...}.
   // A draft samples the print model more coarsely, for use while a control is moving.
   Json render(const Json& recipe, int longEdge, bool draft = false);
+
+  // Slow path with simulated grain. Prepares a region of the frame printed at longEdge (0 for the
+  // size of the photograph; more than that reads light between its pixels), then each tile can be rendered in any order, also at the same time
+  // from several threads. Returns {tiles, region, width, height, ...}.
+  Json beginReference(const Json& recipe, int longEdge, Region region, ReferenceOptions options = {});
+  int referenceTiles() const { return job_.tiles; }
+  void renderReferenceTile(int index);
+  TilePatch referencePatch(int index) const;
+  // For an engine that only renders tiles of someone else's job.
+  void beginPatches(const Json& recipe, int width, int height, int lightWidth, int lightHeight, ReferenceOptions options);
+  TileImage renderPatch(const TilePatch& patch) const;
+  void endReference();  // frees the pixels and working light, so copy the pixels first
+  const std::vector<uint8_t>& referencePixels() const { return job_.pixels; }  // RGBA
+  const std::vector<float>& referenceDyes() const { return job_.dyes; }
+  const GrainModel& grain() const { return grain_; }
+
   const std::vector<uint8_t>& pixels() const { return pixels_; }  // RGBA
-  const std::vector<float>& layers() const { return layers_; }
+  const std::vector<float>& layers() const { return preview_.layers; }
   const std::vector<float>& negative() const { return negative_; }
   const Engine& engine() const { return engine_; }
   const Decoded& decoded() const { return decoded_; }
 
  private:
-  void buildLayers(const Recipe& r);
-  void scatter();
+  struct Light {  // scattered layer exposures at 0 EV
+    std::string key;
+    int width = 0, height = 0;
+    std::vector<float> layers;
+    double addedEnergy = 0, negativeShare = 0;
+  };
+  struct Job {
+    FrameJob frame;
+    Region region;
+    int tiles = 0, columns = 0, tileSide = 0;
+    std::vector<uint8_t> pixels;
+    std::vector<float> dyes;
+  };
+  // Brings a light stage up to date. Returns what had to be computed.
+  Json prepareLight(const Recipe& r, int longEdge, Light& light);
+  void prepareFineTransform(const Recipe& r);
+  void buildLayers(const Recipe& r, Light& light) const;
+  void scatter(Light& light) const;
   Engine engine_;
+  GrainModel grain_;
   Decoded decoded_;
   Scene scene_;
-  std::string sceneId_, extensionKey_, layersKey_, negativeKey_, transformKey_, pixelsKey_, negativePixels_;
+  std::string sceneId_, extensionKey_, negativeKey_, transformKey_, fineTransformKey_, pixelsKey_, negativePixels_;
   std::vector<Extension> extension_;
-  std::vector<float> layers_, negative_;
-  PrintTransform transform_;
+  Light preview_, full_;
+  Job job_;
+  std::vector<float> negative_;
+  PrintTransform transform_, fineTransform_;  // for previews and for reference jobs
   std::vector<uint8_t> pixels_;
-  int width_ = 0, height_ = 0;
-  double addedEnergy_ = 0, negativeShare_ = 0;
 };
 std::string fingerprint(const void* data, size_t bytes);  // 64-bit FNV-1a, for identity only
 }  // namespace darkroom

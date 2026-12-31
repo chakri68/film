@@ -5,7 +5,9 @@ export type Request =
   | { type: "wedge"; process: string }
   | { type: "open"; file: File }
   | { type: "render"; recipe: Recipe; longEdge: number; draft: boolean }
-  | { type: "frame"; width: number; height: number };
+  // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a PNG.
+  | { type: "closeUp"; recipe: Recipe; region: [number, number, number, number]; longEdge?: number }
+  | { type: "fullSize"; recipe: Recipe };
 
 export interface Picture {
   width: number;
@@ -24,6 +26,7 @@ export interface RenderInfo {
   width: number;
   height: number;
   draft: boolean;
+  frame: [number, number]; // size of the photograph
   negative: string;
   negativePixels: string;
   print: string;
@@ -31,6 +34,11 @@ export interface RenderInfo {
   computed: string[];
   addedLight: number;
   outOfRangeShare: number;
+}
+export interface Progress {
+  done: number;
+  total: number;
+  milliseconds: number; // since the first tile began
 }
 export interface Reply {
   ok: boolean;
@@ -41,7 +49,8 @@ export interface Reply {
   sha256?: string;
   picture?: Picture;
   render?: RenderInfo;
-  frame?: { seconds: number; bufferBytes: number; checksum: number };
-  heapBytes: number;
+  file?: Blob;
+  cancelled?: boolean;
+  heapBytes: number; // the engine and its grain helpers
   milliseconds: number;
 }

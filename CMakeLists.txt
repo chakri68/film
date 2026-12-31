@@ -8,7 +8,7 @@ endif()
 # Same results everywhere: no fused multiply-add contraction differences.
 add_compile_options(-ffp-contract=off)
 if(EMSCRIPTEN)
-  add_compile_options(-fwasm-exceptions)
+  add_compile_options(-fwasm-exceptions -msimd128)
   add_link_options(-fwasm-exceptions)
 endif()
 

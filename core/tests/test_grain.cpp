@@ -1,0 +1,266 @@
+// Usage: test_grain PROFILE_DIR
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <chrono>
+#include <thread>
+
+#include "check.hpp"
+#include "darkroom.hpp"
+#include "files.hpp"
+using namespace darkroom;
+
+static const char* kProcesses[] = {"pull-one", "normal", "push-one"};
+static Json recipe() {
+  return Json::parse(R"({"schemaVersion":1,"source":{"balance":"tungsten"},"reconstruction":{"highlights":"measured","maxExtensionEV":3},
+    "fit":"contain","stock":"night-500t@1","exposureEV":0,"process":"normal",
+    "print":{"paper":"colour-paper@1","enlarger":"enlarger@1","calibration":"print-calibration@1","exposureEV":0,"filterCMY":[0,0,0],"view":"D50"},
+    "render":{"display":"display-optimised"}})");
+}
+static LightPlane uniform(double logH) {
+  LightPlane l;
+  l.width = l.height = 1, l.pitch = 1e6;
+  l.logH = {float(logH)};
+  return l;
+}
+static DyePlane plane(int side, double cell, double x0 = 0, double y0 = 0) {
+  DyePlane d;
+  d.width = d.height = side, d.cell = cell, d.x0 = x0, d.y0 = y0;
+  d.dye.assign(size_t(side) * side, 0);
+  return d;
+}
+template <class F>
+static void parallel(int n, F f) {
+  std::atomic<int> next{0};
+  std::vector<std::thread> t;
+  for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); ++i)
+    t.emplace_back([&] { for (int k; (k = next++) < n;) f(k); });
+  for (auto& x : t) x.join();
+}
+static void renderAll(Darkroom& d) { parallel(d.referenceTiles(), [&](int i) { d.renderReferenceTile(i); }); }
+
+int main(int argc, char** argv) {
+  const Files files = readProfileDir(argc > 1 ? argv[1] : "profiles");
+  const Engine e(loadProfiles(files, true), calibrationFromJson(files.at("print-calibration.json")));
+  Darkroom base(e);
+  const GrainModel& m = base.grain();
+  auto scaleOf = [&](const char* process) { return e.profiles().presets.at(process).cloudScale; };
+
+  // --- the average over many grains follows every characteristic curve
+  std::printf("grain fit: worst %.4f dye amount from the curves\n", m.worstError());
+  CHECK(m.worstError() < 0.02);
+  for (auto& layer : m.layers)
+    for (auto& g : layer)
+      CHECK(g.develops.at("pull-one") <= g.develops.at("normal") && g.develops.at("normal") <= g.develops.at("push-one") && g.develops.at("push-one") < 1);
+
+  auto begun = std::chrono::steady_clock::now();
+  auto lap = [&](const char* what) {
+    const auto now = std::chrono::steady_clock::now();
+    std::printf("  [%s took %.1f s]\n", what, std::chrono::duration<double>(now - begun).count());
+    begun = now;
+  };
+  // --- uniform fields: five exposures, eight seeds
+  const double levels[] = {-1.2, -0.5, 0, 0.8, 1.6};
+  constexpr int kSide = 40, kSeeds = 8;
+  constexpr double kCell = 16;  // equal to the generator cell, where a visible lattice would be worst
+  for (const char* process : kProcesses)
+    for (double level : levels) {
+      std::vector<DyePlane> out(3 * kSeeds, plane(kSide, kCell));
+      parallel(3 * kSeeds, [&](int i) { depositGrains(m, process, scaleOf(process), i % 3, 100 + i / 3, uniform(level), out[i]); });
+      const double n = double(kSide) * kSide * kSeeds;
+      double mean[3]{}, var[3]{}, cross = 0, lag[3]{};
+      for (int c = 0; c < 3; ++c) {
+        for (int s = 0; s < kSeeds; ++s)
+          for (float v : out[3 * s + c].dye) mean[c] += v / n;
+        for (int s = 0; s < kSeeds; ++s) {
+          auto& d = out[3 * s + c].dye;
+          for (size_t i = 0; i < d.size(); ++i) {
+            var[c] += (d[i] - mean[c]) * (d[i] - mean[c]) / n;
+            if (i + 4 < d.size()) lag[c] += (d[i] - mean[c]) * (d[i + 4] - mean[c]) / n;
+          }
+        }
+        const double want = m.mean(c, level, process), spread = m.variance(c, level, process) / (kCell * kCell);
+        CHECK(std::abs(mean[c] - want) < 0.005, "%s %g layer %d mean %g want %g", process, level, c, mean[c], want);
+        CHECK(var[c] <= 1.05 * spread && var[c] > 0.75 * spread, "%s %g layer %d variance %g model %g", process, level, c, var[c], spread);
+        CHECK(std::abs(lag[c]) < 0.03 * var[c] + 1e-12, "%s %g layer %d repeats: %g of %g", process, level, c, lag[c], var[c]);
+      }
+      for (int s = 0; s < kSeeds; ++s)
+        for (size_t i = 0; i < out[0].dye.size(); ++i) cross += (out[3 * s].dye[i] - mean[0]) * (out[3 * s + 1].dye[i] - mean[1]) / n;
+      CHECK(std::abs(cross) < 0.03 * std::sqrt(var[0] * var[1]) + 1e-12);
+      if (level == 0) std::printf("%-8s mid grey: dye %.3f %.3f %.3f, rms through a 48 um circle %.4f %.4f %.4f\n", process, mean[0], mean[1], mean[2],
+                                  std::sqrt(m.variance(0, 0, process) / 1809.6), std::sqrt(m.variance(1, 0, process) / 1809.6), std::sqrt(m.variance(2, 0, process) / 1809.6));
+    }
+
+  lap("fields");
+  // --- pushing or exposing more only adds grains, in the same places
+  auto ids = [&](const char* process, double level, uint32_t seed = 7) {
+    std::vector<Grain> seen;
+    DyePlane d = plane(40, 2);
+    depositGrains(m, process, scaleOf(process), 1, seed, uniform(level), d, &seen);
+    std::vector<uint64_t> s;
+    for (auto& g : seen) s.push_back(g.id);
+    std::sort(s.begin(), s.end());
+    CHECK(std::adjacent_find(s.begin(), s.end()) == s.end(), "grain ids repeat");
+    return s;
+  };
+  for (double level : levels) {
+    auto pull = ids("pull-one", level), normal = ids("normal", level), push = ids("push-one", level), more = ids("normal", level + 0.3);
+    CHECK(std::includes(normal.begin(), normal.end(), pull.begin(), pull.end()));
+    CHECK(std::includes(push.begin(), push.end(), normal.begin(), normal.end()));
+    CHECK(std::includes(more.begin(), more.end(), normal.begin(), normal.end()));
+    CHECK(push.size() > normal.size() && normal.size() > pull.size() && more.size() > normal.size());
+    std::printf("log exposure %4.1f: %zu grains pulled, %zu normal, %zu pushed; variance x%.2f when pushed\n", level, pull.size(), normal.size(), push.size(),
+                m.variance(1, level, "push-one") / m.variance(1, level, "normal"));
+  }
+  {
+    auto a = ids("normal", 0, 1), b = ids("normal", 0, 2);
+    std::vector<uint64_t> both;
+    std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(both));
+    CHECK(both.empty());
+  }
+  // --- the same grains whatever the sampling, and at negative film positions
+  {
+    DyePlane fine = plane(128, 1, -40, -40), coarse = plane(32, 4, -40, -40);
+    depositGrains(m, "normal", 1, 0, 3, uniform(0.3), fine);
+    depositGrains(m, "normal", 1, 0, 3, uniform(0.3), coarse);
+    double worst = 0;
+    for (int y = 0; y < 32; ++y)
+      for (int x = 0; x < 32; ++x) {
+        double sum = 0;
+        for (int j = 0; j < 4; ++j)
+          for (int i = 0; i < 4; ++i) sum += fine.dye[size_t(4 * y + j) * 128 + 4 * x + i] / 16;
+        worst = std::max(worst, std::abs(sum - coarse.dye[size_t(y) * 32 + x]));
+      }
+    CHECK(worst < 1e-3, "%g", worst);
+  }
+
+  lap("grains");
+  // --- rendering: a wall, a hard edge, a bright lamp and black, at about 8 um per pixel
+  Scene s;
+  s.width = 4000, s.height = 200;  // a thin strip, so the frame stays small at full scale
+  s.neutral = {0.6, 1, 0.5};
+  const Vec w = e.balanceWhite();
+  for (int i = 0; i < 3; ++i) s.toXyz[i][i] = w[i] / s.neutral[i];
+  s.rgb.resize(size_t(s.width) * s.height * 3);
+  s.clip.assign(size_t(s.width) * s.height, 0);
+  for (int y = 0; y < s.height; ++y)
+    for (int x = 0; x < s.width; ++x) {
+      double v = x < 1500 ? 0.18 : x < 2000 ? 0.02 : x < 2500 ? 0.9 : x < 3000 ? 0 : 0.18 * (1 + 0.5 * std::sin(x * 0.7));
+      if (std::hypot(x - 1700, y - 100) < 20) v = 40;
+      for (int c = 0; c < 3; ++c) s.rgb[3 * (size_t(y) * s.width + x) + c] = float(v * s.neutral[c]);
+    }
+  Darkroom d(e);
+  d.setScene(s, "strip");
+  auto shoot = [&](Json r, Region region, int samples = 16, bool grain = true) {
+    d.beginReference(r, 0, region, {samples, grain, true});
+    renderAll(d);
+    return d.referencePixels();
+  };
+  // --- the whole and its parts agree exactly, at edges, corners and off the tile grid
+  const auto whole = shoot(recipe(), {}, 4);
+  const auto wholeDyes = d.referenceDyes();
+  for (Region r : {Region{0, 0, 90, 70}, Region{3910, 130, 90, 70}, Region{1461, 37, 101, 77}, Region{1655, 60, 90, 80}}) {
+    const auto part = shoot(recipe(), r, 4);
+    double worst = 0;
+    int pixels = 0;
+    for (int y = 0; y < r.height; ++y)
+      for (int x = 0; x < r.width; ++x)
+        for (int c = 0; c < 3; ++c) {
+          const size_t a = size_t(r.y + y) * s.width + r.x + x, b = size_t(y) * r.width + x;
+          worst = std::max(worst, double(std::abs(wholeDyes[3 * a + c] - d.referenceDyes()[3 * b + c])));
+          pixels = std::max(pixels, std::abs(whole[4 * a + c] - part[4 * b + c]));
+        }
+    CHECK(worst < 2e-5, "tile differs by %g dye", worst);
+    CHECK(pixels <= 1);  // rounding to 8 bits can flip on the last float digit
+  }
+  lap("tiles");
+  // --- rules: seed changes grain; print settings do not; a far corner request is moved inside
+  {
+    const Region r{600, 40, 96, 96};
+    const auto a = shoot(recipe(), r);
+    const auto dyes = d.referenceDyes();
+    CHECK(shoot(recipe(), r) == a);
+    Json j = recipe();
+    j["print"]["filterCMY"] = {0, 0.2, 0};
+    CHECK(shoot(j, r) != a && d.referenceDyes() == dyes);
+    j = recipe();
+    j["seed"] = 84217;
+    CHECK(shoot(j, r) == a);
+    j["seed"] = 5;
+    CHECK(shoot(j, r) != a);
+    CHECK(d.beginReference(recipe(), 0, {99999, -50, 64, 64})["region"] == Json({3936, 0, 64, 64}));
+    bool refused = false;
+    try { d.beginReference(recipe(), 0, {0, 0, 512, 512}); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
+    const Json before = d.render(recipe(), 1024);
+    shoot(j, r);
+    CHECK(d.render(recipe(), 1024)["printPixels"] == before["printPixels"]);
+  }
+  // --- a small picture: tiles stay small on film, and enlarging keeps the same film and tone
+  {
+    Scene t = s;
+    t.width = 300, t.height = 200;
+    t.rgb.assign(size_t(300) * 200 * 3, 0);
+    t.clip.assign(size_t(300) * 200, 0);
+    for (size_t i = 0; i < t.rgb.size(); ++i) t.rgb[i] = float((i / 3 % 300 < 150 ? 0.18 : 0.05) * s.neutral[i % 3]);
+    Darkroom q(e);
+    q.setScene(t, "small");
+    CHECK(q.beginReference(recipe(), 0, {})["tiles"].get<int>() > 3000);
+    double tone[2]{};
+    for (int k = 0; k < 2; ++k) {
+      const int big = k ? 1200 : 4200, crop = k ? 32 : 112;  // the same film, sampled at two sizes
+      const Json j = q.beginReference(recipe(), big, {big / 8, big / 8, crop, crop}, {16, true, true});
+      CHECK(j["width"] == big && j["height"] == big * 2 / 3);
+      for (int i = 0; i < q.referenceTiles(); ++i) q.renderReferenceTile(i);
+      for (size_t i = 1; i < q.referenceDyes().size(); i += 3) tone[k] += q.referenceDyes()[i] / (crop * crop);
+    }
+    CHECK(std::abs(tone[0] - tone[1]) < 1e-3, "%g %g", tone[0], tone[1]);
+  }
+  lap("rules");
+  // --- sample convergence on identical grains, Experiment 3
+  struct Look { double light, sd, amount; };
+  auto look = [&](Darkroom& d, Region r, const char* process, int samples, uint32_t seed, bool grain = true) {
+    Json j = recipe();
+    j["process"] = process, j["seed"] = seed;
+    d.beginReference(j, 0, r, {samples, grain, true});
+    for (int i = 0; i < d.referenceTiles(); ++i) d.renderReferenceTile(i);
+    const auto& px = d.referencePixels();
+    double n = double(r.width) * r.height, sum = 0, square = 0, amount = 0;
+    for (size_t i = 0; i < size_t(n); ++i) {
+      const double v = px[4 * i + 1] / 255.0;
+      sum += v / n, square += v * v / n, amount += d.referenceDyes()[3 * i + 1] / n;
+    }
+    return Look{sum, std::sqrt(std::max(0.0, square - sum * sum)), amount};
+  };
+  for (const char* process : {"normal", "push-one"})
+    for (auto [name, r] : {std::pair{"wall", Region{300, 20, 96, 96}}, std::pair{"edge", Region{1452, 20, 96, 96}}}) {
+      Look mean[4]{}, all[32];
+      Json warm = recipe();
+      warm["process"] = process;
+      d.beginReference(warm, 0, r);  // copies below then share the prepared light and print table
+      const Region where = r;
+      const char* how = process;
+      parallel(32, [&](int i) {
+        Darkroom own = d;
+        all[i] = look(own, where, how, 64 >> (2 * (i % 4)), 1 + i / 4);  // the slow ones start first
+      });
+      for (int k = 0; k < 4; ++k)
+        for (int seed = 0; seed < 8; ++seed) {
+          const Look& l = all[4 * seed + 3 - k];
+          mean[k].light += l.light / 8, mean[k].sd += l.sd * l.sd / 8, mean[k].amount += l.amount / 8;
+        }
+      std::printf("%-8s %s  samples 1/4/16/64: print %.4f %.4f %.4f %.4f, variance %.3g %.3g %.3g %.3g\n", process, name, mean[0].light, mean[1].light,
+                  mean[2].light, mean[3].light, mean[0].sd, mean[1].sd, mean[2].sd, mean[3].sd);
+      CHECK(std::abs(mean[3].amount - mean[2].amount) < 0.005 && std::abs(mean[3].light - mean[2].light) < 0.005);
+      CHECK(std::abs(mean[3].sd / mean[2].sd - 1) < 0.03, "variance still changes by %.1f%%", 100 * (mean[3].sd / mean[2].sd - 1));
+    }
+  lap("convergence");
+  // --- grain keeps the average tone, and black and white stay clean
+  for (Region r : {Region{300, 20, 160, 160}, Region{2150, 20, 160, 160}, Region{2700, 20, 160, 160}}) {
+    const Look with = look(d, r, "normal", 16, 1), without = look(d, r, "normal", 16, 1, false);
+    std::printf("at x %d: %.4f with grain (sd %.4f), %.4f without\n", r.x, with.light, with.sd, without.light);
+    CHECK(std::abs(with.light - without.light) < 0.02);
+  }
+  lap("tone");
+  return report();
+}

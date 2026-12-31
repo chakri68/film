@@ -1,23 +1,9 @@
+import { GrainCrew } from "./crew";
 import type { Reply, Request } from "./protocol";
+import { load, withBytes, withString, type Engine } from "./wasm";
 
-interface Engine {
-  HEAPU8: Uint8Array;
-  UTF8ToString(p: number): string;
-  stringToNewUTF8(s: string): number;
-  _malloc(n: number): number;
-  _free(p: number): void;
-  _dk_load_profiles(p: number): number;
-  _dk_wedge(p: number): number;
-  _dk_open(p: number, n: number): number;
-  _dk_open_picture(p: number, w: number, h: number): number;
-  _dk_render(recipe: number, longEdge: number, draft: number): number;
-  _dk_pixels(): number;
-  _dk_frame(w: number, h: number): number;
-  _dk_heap(): number;
-}
 type Result = Omit<Reply, "heapBytes" | "milliseconds">;
 
-const base = new URL("/wasm/", self.location.origin);
 let profileHashes: Record<string, string> = {};
 const ready = start();
 
@@ -26,32 +12,10 @@ async function sha256(data: BufferSource): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function start(): Promise<Engine> {
-  const { default: create } = await import(/* @vite-ignore */ new URL("darkroom.mjs", base).href);
-  const engine: Engine = await create({ locateFile: (f: string) => new URL(f, base).href });
-  const text = await (await fetch(new URL("profiles.json", base))).text();
-  const loaded = withString(engine, text, (p) => engine._dk_load_profiles(p));
-  if (!loaded.ok) throw new Error(loaded.error);
-  for (const [name, value] of Object.entries(JSON.parse(text)))
+  const { engine, profiles } = await load();
+  for (const [name, value] of Object.entries(JSON.parse(profiles)))
     profileHashes[name] = await sha256(new TextEncoder().encode(JSON.stringify(value)));
   return engine;
-}
-function withString(e: Engine, s: string, f: (p: number) => number) {
-  const p = e.stringToNewUTF8(s);
-  try {
-    return JSON.parse(e.UTF8ToString(f(p)));
-  } finally {
-    e._free(p);
-  }
-}
-function withBytes(e: Engine, bytes: Uint8Array | Uint8ClampedArray, f: (p: number) => number) {
-  const p = e._malloc(bytes.length || 1);
-  if (!p) return { ok: false, error: "Not enough memory to open this file." };
-  try {
-    e.HEAPU8.set(bytes, p);
-    return JSON.parse(e.UTF8ToString(f(p)));
-  } finally {
-    e._free(p);
-  }
 }
 async function open(e: Engine, file: File): Promise<Result> {
   const buffer = await file.arrayBuffer();
@@ -78,7 +42,29 @@ async function open(e: Engine, file: File): Promise<Result> {
   if (!manifest.ok) return { ok: false, error: manifest.error };
   return { ok: true, manifest, sha256: await sha256(buffer) };
 }
-async function run(e: Engine, m: Request): Promise<Result> {
+const SAMPLES = 16; // film cells per pixel, converged in docs/phase-2a-report.md
+let cancelBefore = 0;
+const crew = new GrainCrew();
+async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fullSize" }): Promise<Result> {
+  await new Promise((resolve) => setTimeout(resolve)); // lets a cancel that is already waiting in
+  if (id < cancelBefore) return { ok: false, cancelled: true };
+  const [x, y, w, h] = m.type === "closeUp" ? m.region : [0, 0, 0, 0]; // zeros mean the whole frame
+  const longEdge = m.type === "closeUp" ? (m.longEdge ?? 0) : 0; // zero means the size of the photograph
+  const recipe = JSON.stringify(m.recipe);
+  const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES));
+  if (!job.ok) return { ok: false, error: job.error };
+  try {
+    const picture = await crew.render(e, recipe, SAMPLES, job, () => id < cancelBefore, (progress) => self.postMessage({ id, progress }));
+    if (!picture) return { ok: false, cancelled: true };
+    if (m.type === "closeUp") return { ok: true, picture };
+    const canvas = new OffscreenCanvas(picture.width, picture.height);
+    canvas.getContext("2d")!.putImageData(new ImageData(picture.pixels, picture.width, picture.height), 0, 0);
+    return { ok: true, file: await canvas.convertToBlob({ type: "image/png" }) };
+  } finally {
+    if (m.type === "fullSize") e._dk_job_end(); // close-ups keep their light for the next one
+  }
+}
+async function run(e: Engine, id: number, m: Request): Promise<Result> {
   switch (m.type) {
     case "start":
       return { ok: true, profiles: profileHashes };
@@ -93,23 +79,26 @@ async function run(e: Engine, m: Request): Promise<Result> {
       const pixels = new Uint8ClampedArray(e.HEAPU8.slice(at, at + r.width * r.height * 4).buffer);
       return { ok: true, render: r, picture: { width: r.width, height: r.height, pixels } };
     }
-    case "frame": {
-      const { ok, error, ...frame } = JSON.parse(e.UTF8ToString(e._dk_frame(m.width, m.height)));
-      return ok ? { ok, frame } : { ok, error };
-    }
+    case "closeUp":
+    case "fullSize":
+      return grain(e, id, m);
   }
 }
 // One request at a time: opening a file awaits, and a render must not slip in between.
 let queue: Promise<void> = Promise.resolve();
-self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
+self.onmessage = (event: MessageEvent<{ id: number; request: Request; cancelBefore?: number }>) => {
+  if (event.data.cancelBefore !== undefined) {
+    cancelBefore = event.data.cancelBefore;
+    return crew.wake();
+  }
   queue = queue.then(async () => {
     const { id, request } = event.data;
     let reply: Reply;
     try {
       const engine = await ready;
       const began = performance.now();
-      const result = await run(engine, request);
-      reply = { ...result, heapBytes: engine._dk_heap(), milliseconds: performance.now() - began };
+      const result = await run(engine, id, request);
+      reply = { ...result, heapBytes: engine._dk_heap() + crew.heapBytes, milliseconds: performance.now() - began };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       reply = { ok: false, error: message, heapBytes: 0, milliseconds: 0 };

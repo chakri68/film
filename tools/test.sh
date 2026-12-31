@@ -8,6 +8,7 @@ build-native/core/test_core profiles & a=$!
 build-native/core/test_decoder fixtures/raw & b=$!
 build-native/core/test_darkroom profiles fixtures/raw & c=$!
 wait $a; wait $b; wait $c
+build-native/core/test_grain profiles  # uses every core
 tools/build_wasm.sh
 cd web
 npm run build

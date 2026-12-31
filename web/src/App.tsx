@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { call } from "./engine";
-import type { Manifest, RenderInfo } from "./protocol";
-import { freshRecipe, LONG_EDGE, type Recipe } from "./recipe";
+import { call, cancelGrain } from "./engine";
+import type { Manifest, Picture, Progress, RenderInfo } from "./protocol";
+import { CLOSE_UP, CLOSE_UP_FRAME, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
 
 interface Photo {
   name: string;
@@ -22,6 +22,17 @@ function save(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
+function paint(target: HTMLCanvasElement | null, { width, height, pixels }: Picture) {
+  if (!target) return;
+  if (target.width !== width || target.height !== height) (target.width = width), (target.height = height);
+  target.getContext("2d")!.putImageData(new ImageData(pixels, width, height), 0, 0);
+}
+function remaining({ done, total, milliseconds }: Progress) {
+  if (milliseconds < 3000) return "";
+  const seconds = (milliseconds / done) * (total - done) / 1000;
+  return seconds > 90 ? `, about ${Math.round(seconds / 60)} min left` : `, about ${Math.max(5, Math.ceil(seconds / 5) * 5)} s left`;
+}
+const percent = (p: Progress) => `${Math.floor((100 * p.done) / p.total)}%${remaining(p)}`;
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
 export function App() {
@@ -32,6 +43,10 @@ export function App() {
   const [info, setInfo] = useState<RenderInfo>();
   const [made, setMade] = useState<Recipe>(); // settings behind the finished print on screen
   const [awaiting, setAwaiting] = useState<Recipe>(); // recipe whose photo is not open yet
+  const [closeUp, setCloseUp] = useState<[number, number]>(); // centre, as fractions of the frame
+  const [closeUpState, setCloseUpState] = useState<Progress | "done">();
+  const [exporting, setExporting] = useState<Progress>();
+  const closeUpCanvas = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
   const profiles = useRef<Record<string, string>>({});
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -52,12 +67,7 @@ export function App() {
         setProblem(reply.error ?? "The print could not be made.");
         continue;
       }
-      const target = canvas.current;
-      if (target) {
-        const { width, height, pixels } = reply.picture;
-        if (target.width !== width || target.height !== height) (target.width = width), (target.height = height);
-        target.getContext("2d")!.putImageData(new ImageData(pixels, width, height), 0, 0);
-      }
+      paint(canvas.current, reply.picture);
       setInfo(reply.render);
       setMade(d ? undefined : r);
       setStatus("Print ready.");
@@ -71,6 +81,7 @@ export function App() {
       setProblem("");
       window.clearTimeout(settle.current);
       if (!photo) return;
+      cancelGrain(); // or the new print would wait behind an outdated close-up
       void render(next, moving);
       if (moving) settle.current = window.setTimeout(() => void render(next, false), 180);
     },
@@ -86,9 +97,45 @@ export function App() {
     });
   }, []);
 
+  const enlarged = info ? Math.max(1, CLOSE_UP_FRAME / Math.max(...info.frame)) : 1;
+
+  // The close-up follows the settings: it restarts once a change has settled.
+  useEffect(() => {
+    if (!closeUp || !made || !info) return;
+    let current = true;
+    const [w, h] = info.frame.map((side) => Math.min(CLOSE_UP, Math.floor(side * enlarged)));
+    const [x, y] = info.frame.map((side, i) => Math.round(closeUp[i] * side * enlarged - (i ? h : w) / 2));
+    setCloseUpState({ done: 0, total: 1, milliseconds: 0 });
+    // The grain-free preview, enlarged, stands in until the grain is ready.
+    const target = closeUpCanvas.current, preview = canvas.current;
+    if (target && preview) {
+      const [fw, fh] = info.frame.map((side) => side * enlarged);
+      const left = Math.min(Math.max(x, 0), fw - w), top = Math.min(Math.max(y, 0), fh - h);
+      (target.width = w), (target.height = h);
+      target.getContext("2d")!.drawImage(preview, (left / fw) * preview.width, (top / fh) * preview.height, (w / fw) * preview.width, (h / fh) * preview.height, 0, 0, w, h);
+    }
+    void call({ type: "closeUp", recipe: made, region: [x, y, w, h], longEdge: Math.round(Math.max(...info.frame) * enlarged) }, (p) => current && setCloseUpState(p)).then((r) => {
+      if (!current || r.cancelled) return;
+      if (r.picture) paint(closeUpCanvas.current, r.picture);
+      else setProblem(r.error ?? "The close-up could not be made.");
+      setCloseUpState("done");
+    });
+    return () => {
+      current = false;
+      cancelGrain();
+    };
+  }, [closeUp, made]); // info always changes together with made
+  useEffect(() => {
+    if (!closeUp) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setCloseUp(undefined);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [closeUp]);
+
   // A recipe only applies to the photo it was made from.
   const adopt = useCallback(
-    async (saved: Recipe) => {
+    async (opened: Recipe) => {
+      const saved = { ...opened, seed: opened.seed ?? SEED };
       // The engine checks every value before the controls or the current print change.
       const checked = await call({ type: "render", recipe: saved, longEdge: LONG_EDGE, draft: false });
       if (!checked.ok) {
@@ -106,6 +153,7 @@ export function App() {
   );
 
   async function openPhoto(file: File) {
+    setCloseUp(undefined);
     setStatus("Reading photograph…");
     setProblem("");
     const r = await call({ type: "open", file });
@@ -147,15 +195,41 @@ export function App() {
   }
   const savePrint = () => canvas.current?.toBlob((b) => b && photo && save(b, `${stem(photo.name)}-print.png`), "image/png");
 
+  async function saveFullSize() {
+    if (!photo || !made) return;
+    setProblem("");
+    setExporting({ done: 0, total: 1, milliseconds: 0 });
+    const r = await call({ type: "fullSize", recipe: made }, setExporting);
+    setExporting(undefined);
+    if (r.file) save(r.file, `${stem(photo.name)}-print-full.png`);
+    else if (!r.cancelled) setProblem(`The full-size print could not be made. ${r.error}`);
+  }
+
   const { print } = recipe;
   const filter = (i: number, v: number) => print.filterCMY.map((old, k) => (k === i ? v : old)) as [number, number, number];
   const clipped = photo ? Math.max(...photo.manifest.clipping.fraction) : 0;
   const settled = !!info && made === recipe;
+  const busy = !!exporting;
+  const drawing = !!closeUp && (closeUpState !== "done" || !settled);
 
   return (
     <main>
       <section className="easel" aria-label="Print">
-        <canvas ref={canvas} hidden={!info} aria-label="Current print" role="img" />
+        <canvas
+          ref={canvas} hidden={!info || !!closeUp} aria-label="Current print" role="img" title="Click for a close-up"
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            if (settled && !busy) setCloseUp([(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height]);
+          }}
+        />
+        {closeUp && (
+          <figure>
+            <canvas ref={closeUpCanvas} aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />
+            <figcaption id="close-up-status" role="status">
+              {drawing ? `Developing grain${closeUpState && closeUpState !== "done" ? `, ${percent(closeUpState)}` : ""}` : enlarged > 1 ? `Enlarged ${enlarged.toFixed(1)} times, with grain.` : "Actual pixels, with grain."}
+            </figcaption>
+          </figure>
+        )}
         {!info && <p className="empty">Open a RAW file. JPEG and PNG also work, with an approximate result.</p>}
       </section>
       <aside>
@@ -164,8 +238,8 @@ export function App() {
           <p id="status" role="status">{status === "Print ready." && !settled ? "Adjusting…" : status}</p>
           {problem && <p id="problem" role="alert">{problem}</p>}
           <div className="row">
-            <FileButton id="photo" primary disabled={!ready} onFile={openPhoto}>Open photo</FileButton>
-            <FileButton id="recipe" disabled={!ready} accept=".json" onFile={openRecipe}>Open recipe</FileButton>
+            <FileButton id="photo" primary disabled={!ready || busy} onFile={openPhoto}>Open photo</FileButton>
+            <FileButton id="recipe" disabled={!ready || busy} accept=".json" onFile={openRecipe}>Open recipe</FileButton>
           </div>
           {photo && (
             <p className="note" id="photo-info">
@@ -174,7 +248,7 @@ export function App() {
             </p>
           )}
         </header>
-        <fieldset disabled={!photo}>
+        <fieldset disabled={!photo || busy}>
           <legend className="hidden">Print settings</legend>
           <section>
             <h2>Film</h2>
@@ -203,6 +277,15 @@ export function App() {
               onChange={(v, moving) => change({ ...recipe, exposureEV: third(v) }, moving)} />
           </section>
           <section>
+            <h2>Develop</h2>
+            <Choice
+              label="Development" value={recipe.process}
+              options={[["pull-one", "Pull 1"], ["normal", "Normal"], ["push-one", "Push 1"]]}
+              onChange={(process) => change({ ...recipe, process })}
+            />
+            <p className="note">Pushing adds contrast and grain. Pulling reduces both. Synthetic settings, not a real lab process.</p>
+          </section>
+          <section>
             <h2>Print</h2>
             <Slider id="print-exposure" label="Print exposure" min={-3} max={3} step={1 / 3} value={print.exposureEV} show={(v) => `${stops(v)} EV`}
               hint="More exposure makes a darker print."
@@ -220,11 +303,22 @@ export function App() {
           </section>
         </fieldset>
         <footer>
+          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => setCloseUp(closeUp ? undefined : [0.5, 0.5])}>
+            {closeUp ? "Back to whole print" : "Close-up with grain"}
+          </button>
+          {exporting ? (
+            <div className="row">
+              <p id="export-status" role="status">Making full-size print, {percent(exporting)}</p>
+              <button type="button" id="cancel" onClick={cancelGrain}>Cancel</button>
+            </div>
+          ) : (
+            <button type="button" className="primary wide" id="save-full" disabled={!settled || drawing} onClick={saveFullSize}>Save full size</button>
+          )}
           <div className="row">
-            <button type="button" className="primary" id="save-print" disabled={!settled} onClick={savePrint}>Save print</button>
+            <button type="button" id="save-print" disabled={!settled} onClick={savePrint}>Save small</button>
             <button type="button" id="save-recipe" disabled={!settled} onClick={saveRecipe}>Save recipe</button>
           </div>
-          <p className="note">1,024 px. Film grain is not simulated yet. Files stay on this computer.</p>
+          <p className="note">Grain shows in close-ups and full-size prints, not in the small preview. Full size can take several minutes. Files stay on this computer.</p>
         </footer>
       </aside>
     </main>

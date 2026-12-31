@@ -6,7 +6,8 @@ export interface Recipe {
   fit: "contain";
   stock: "night-500t@1";
   exposureEV: number;
-  process: "normal";
+  process: "pull-one" | "normal" | "push-one";
+  seed: number; // which piece of film
   print: {
     paper: "colour-paper@1";
     enlarger: "enlarger@1";
@@ -20,6 +21,9 @@ export interface Recipe {
   resolved?: { profiles: Record<string, string>; negative: string; print: string; printPixels: string };
 }
 export const LONG_EDGE = 1024;
+export const CLOSE_UP = 512;
+export const CLOSE_UP_FRAME = 4000; // smaller pictures are enlarged to this long edge, so grain is always seen alike
+export const SEED = 84217; // also used for recipes saved before grain existed
 export const freshRecipe = (sha256 = "", approximate = false): Recipe => ({
   schemaVersion: 1,
   engineVersion: "0.1.0",
@@ -29,6 +33,7 @@ export const freshRecipe = (sha256 = "", approximate = false): Recipe => ({
   stock: "night-500t@1",
   exposureEV: 0,
   process: "normal",
+  seed: SEED,
   print: {
     paper: "colour-paper@1",
     enlarger: "enlarger@1",

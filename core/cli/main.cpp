@@ -1,6 +1,9 @@
-// darkroom validate|calibrate|wedge|frame PROFILE_DIR [...]   |   darkroom decode FILE [PREVIEW.ppm]
+// darkroom validate|calibrate|wedge PROFILE_DIR [...]   |   darkroom decode FILE [PREVIEW.ppm]
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <thread>
 
 #include "darkroom.hpp"
 #include "engine.hpp"
@@ -16,6 +19,28 @@ static double peakMiB() {
   rusage u{};
   getrusage(RUSAGE_SELF, &u);
   return u.ru_maxrss / 1024.0;
+}
+static void openInto(Darkroom& d, const char* path) {
+  std::ifstream in(path, std::ios::binary);
+  std::vector<uint8_t> b{std::istreambuf_iterator<char>(in), {}};
+  if (b.size() > 2 && b[0] == 'P' && b[1] == '6') {  // finished picture, already decoded
+    int w = 0, h = 0, used = 0;
+    if (std::sscanf(reinterpret_cast<char*>(b.data()), "P6 %d %d 255%n", &w, &h, &used) != 2 || b.size() < size_t(used) + 1 + size_t(w) * h * 3)
+      throw std::runtime_error("The PPM file is not valid.");
+    std::vector<uint8_t> rgba(size_t(w) * h * 4, 255);
+    for (size_t i = 0; i < size_t(w) * h; ++i)
+      for (int c = 0; c < 3; ++c) rgba[4 * i + c] = b[used + 1 + 3 * i + c];
+    d.openPicture(rgba.data(), w, h);
+  } else if (Json m = d.open(b.data(), b.size()); m["ok"] != true) throw std::runtime_error(m["error"].get<std::string>());
+}
+static void writePicture(const char* path, const std::vector<uint8_t>& rgba, int width, int height) {
+  std::vector<uint8_t> rgb;
+  rgb.reserve(rgba.size() / 4 * 3);
+  for (size_t i = 0; i < rgba.size(); i += 4) rgb.insert(rgb.end(), &rgba[i], &rgba[i] + 3);
+  std::ofstream o(path, std::ios::binary);
+  o << "P6\n" << width << " " << height << "\n255\n";
+  o.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
+  if (!o) throw std::runtime_error(std::string("Could not write ") + path);
 }
 int main(int argc, char** argv) try {
   const std::string cmd = argc > 2 ? argv[1] : "";
@@ -35,29 +60,33 @@ int main(int argc, char** argv) try {
     std::cout << wedge(load(argv[2]), argc > 3 ? argv[3] : "normal").dump() << "\n";
     return 0;
   }
-  if (cmd == "frame") {
-    FrameStats s = renderSyntheticFrame(load(argv[2]), 4080, 3072);
-    std::printf("{\"seconds\":%.2f,\"bufferMiB\":%.0f,\"checksum\":%.0f,\"peakMiB\":%.0f}\n", s.seconds,
-                s.bufferBytes / 1048576.0, s.checksum, peakMiB());
-    return 0;
-  }
   if (cmd == "print" && argc > 6) {
     Darkroom d(load(argv[2]));
-    std::ifstream in(argv[3], std::ios::binary), rin(argv[4]);
-    std::vector<uint8_t> b{std::istreambuf_iterator<char>(in), {}};
-    if (b.size() > 2 && b[0] == 'P' && b[1] == '6') {  // finished picture, already decoded
-      int w = 0, h = 0, used = 0;
-      if (std::sscanf(reinterpret_cast<char*>(b.data()), "P6 %d %d 255%n", &w, &h, &used) != 2 || b.size() < size_t(used) + 1 + size_t(w) * h * 3)
-        throw std::runtime_error("The PPM file is not valid.");
-      std::vector<uint8_t> rgba(size_t(w) * h * 4, 255);
-      for (size_t i = 0; i < size_t(w) * h; ++i)
-        for (int c = 0; c < 3; ++c) rgba[4 * i + c] = b[used + 1 + 3 * i + c];
-      d.openPicture(rgba.data(), w, h);
-    } else if (Json m = d.open(b.data(), b.size()); m["ok"] != true) throw std::runtime_error(m["error"].get<std::string>());
+    openInto(d, argv[3]);
+    std::ifstream rin(argv[4]);
     Json r = d.render(Json::parse(rin), std::stoi(argv[5]));
-    std::ofstream o(argv[6], std::ios::binary);
-    o << "P6\n" << r["width"] << " " << r["height"] << "\n255\n";
-    for (size_t i = 0; i < d.pixels().size(); i += 4) o.write(reinterpret_cast<const char*>(&d.pixels()[i]), 3);
+    writePicture(argv[6], d.pixels(), r["width"], r["height"]);
+    std::cout << r.dump() << "\n";
+    return 0;
+  }
+  if (cmd == "reference" && argc > 6) {  // simulated grain; the whole frame unless X Y W H are given
+    Darkroom d(load(argv[2]));
+    openInto(d, argv[3]);
+    std::ifstream rin(argv[4]);
+    ReferenceOptions options;
+    options.samples = std::stoi(argv[5]);
+    Region region;
+    if (argc > 10) region = {std::stoi(argv[7]), std::stoi(argv[8]), std::stoi(argv[9]), std::stoi(argv[10])};
+    const auto start = std::chrono::steady_clock::now();
+    Json r = d.beginReference(Json::parse(rin), 0, region, options);
+    std::atomic<int> next{0};
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); ++i)
+      threads.emplace_back([&] { for (int t; (t = next++) < d.referenceTiles();) d.renderReferenceTile(t); });
+    for (auto& t : threads) t.join();
+    r["seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    r["peakMiB"] = peakMiB();
+    writePicture(argv[6], d.referencePixels(), r["region"][2], r["region"][3]);
     std::cout << r.dump() << "\n";
     return 0;
   }
@@ -74,7 +103,7 @@ int main(int argc, char** argv) try {
     }
     return d.manifest["ok"] != true;
   }
-  std::cerr << "usage: darkroom validate|calibrate|wedge|frame PROFILE_DIR | decode FILE [PREVIEW.ppm] | print PROFILE_DIR FILE RECIPE.json LONG_EDGE OUT.ppm\n";
+  std::cerr << "usage: darkroom validate|calibrate|wedge PROFILE_DIR | decode FILE [PREVIEW.ppm] | print PROFILE_DIR FILE RECIPE.json LONG_EDGE OUT.ppm | reference PROFILE_DIR FILE RECIPE.json SAMPLES OUT.ppm [X Y WIDTH HEIGHT]\n";
   return 2;
 } catch (const std::exception& e) {
   std::cerr << e.what() << "\n";

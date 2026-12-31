@@ -72,12 +72,25 @@ Profiles build(const Files& f) {
     for (int i = 0; i < 3; ++i)
       if (p.coreSigmaUm[i] < 0 || p.haloSigmaUm[i] < 0 || p.haloShare[i] < 0 || p.haloShare[i] > 1)
         throw std::runtime_error("scatter radii must be positive and shares within 0 to 1");
+    const Json& grain = at(kStock, "grain");
+    p.grain = {grain.at("hits").get<int>(), grain.at("radiusUm").get<decltype(p.grain.radiusUm)>(),
+               grain.at("dyePerGrain").get<decltype(p.grain.dyePerGrain)>(), grain.at("logSigma").get<double>(),
+               grain.at("maxRadiusRatio").get<double>()};
+    if (p.grain.hits < 1 || p.grain.hits > 20) throw std::runtime_error("hits must be between 1 and 20");
+    if (!(p.grain.logSigma >= 0 && p.grain.logSigma <= 1 && p.grain.maxRadiusRatio >= 1 && p.grain.maxRadiusRatio <= 5))
+      throw std::runtime_error("grain size spread is out of range");
+    for (int i = 0; i < 3; ++i)
+      for (int k = 0; k < 2; ++k)  // the lower limits keep the number of grains finite
+        if (!(p.grain.radiusUm[i][k] >= 0.1 && p.grain.radiusUm[i][k] <= 10 && p.grain.dyePerGrain[i][k] >= 0.001 && p.grain.dyePerGrain[i][k] <= 10))
+          throw std::runtime_error("grain radius or dye is out of range");
     const Json& stockCurves = at(kStock, "curves");
     for (auto& [name, preset] : at(kDeveloper, "presets").items()) {
       where = std::string(kDeveloper) + " /presets/" + name;
       p.presets[name] = {curves(stockCurves.at(preset.at("curve").get<std::string>())), vec3(preset.at("fogDye")),
-                         preset.at("experimental").get<bool>()};
-      double fraction = preset.at("developFraction").get<double>();
+                         preset.at("experimental").get<bool>(), preset.at("developFraction").get<double>(),
+                         preset.at("cloudScale").get<double>()};
+      const double fraction = p.presets[name].developFraction, cloud = p.presets[name].cloudScale;
+      if (!(cloud >= 0.25 && cloud <= 4)) throw std::runtime_error("cloudScale must be between 0.25 and 4");
       if (!(fraction > 0 && fraction <= 1)) throw std::runtime_error("developFraction must be in (0, 1]");
     }
     // Masking gives dyes negative lobes; the whole negative must still never emit light.
@@ -96,6 +109,8 @@ Profiles build(const Files& f) {
     p.lamp = spectrum(at(kEnlarger, "lamp"));
     const Json& filters = at(kEnlarger, "filters");
     p.filters = {spectrum(filters.at("cyan")), spectrum(filters.at("magenta")), spectrum(filters.at("yellow"))};
+    p.lensSigmaUm = at(kEnlarger, "lens").at("sigmaUm").get<double>();
+    if (!(p.lensSigmaUm >= 0 && p.lensSigmaUm <= 50)) throw std::runtime_error("lens blur must be between 0 and 50 um");
     p.xyzbar = spectra(at(kObserver, "xyzbar"));
     p.d50 = spectrum(at(kObserver, "d50"));
   } catch (const std::exception& e) {

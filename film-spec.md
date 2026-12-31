@@ -142,6 +142,8 @@ Model development as a conditional probability with its own fixed threshold for 
 
 Keep activation parameters k unchanged across processes, because exposure happens before development. Set the normal process below full development so a push has headroom. With both thresholds fixed, a stronger push only adds developed grains to the same pattern. Let the conditional probability depend on grain size or activation level if one constant cannot fit the curve family. Keep process fog in the base term and count it once.
 
+The first implementation found two limits. The toy activation law cannot follow a sharp toe, because it rises only in proportion to exposure. Requiring several absorbed quanta per grain, four by default, fixes that. Process curves must also share the shoulder position of the normal curve. A push that saturates at a lower exposure would need normally developed grains to disappear.
+
 Fit k across all processes jointly, with development terms and dye yield per process, so each ensemble mean matches its characteristic curve. Do not assume larger dye clouds explain all added graininess. Test contrast, dye density, cloud size and spatial correlation separately. In time the process may become time, temperature and developer concentration, but only with measurements. These equations are hypotheses awaiting calibration.
 
 ### 6. Store the negative and read it back

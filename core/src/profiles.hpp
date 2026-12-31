@@ -33,6 +33,13 @@ struct Preset {
   Curves curves;
   Vec3 fogDye{};
   bool experimental = false;
+  double developFraction = 1, cloudScale = 1;
+};
+// Each pair runs from the fastest grains to the slowest.
+struct GrainProfile {
+  int hits = 4;  // absorbed quanta needed to make a grain developable
+  std::array<std::array<double, 2>, 3> radiusUm{}, dyePerGrain{};
+  double logSigma = 0, maxRadiusRatio = 1;
 };
 struct Calibration {
   double exposureLog10 = 0;
@@ -46,6 +53,8 @@ struct Profiles {
   double balanceKelvin = 3200;
   std::array<double, 2> usableLogH{};
   Vec3 coreSigmaUm{}, haloSigmaUm{}, haloShare{};
+  GrainProfile grain;
+  double lensSigmaUm = 0;
   std::map<std::string, Preset> presets;
   Curves paperCurves;
 };

@@ -9,6 +9,8 @@ using namespace darkroom;
 namespace {
 std::unique_ptr<Darkroom> room;
 std::string text;
+TilePatch patch;
+TileImage tile;
 template <class F>
 const char* guarded(F f) {
   try {
@@ -53,16 +55,45 @@ EMSCRIPTEN_KEEPALIVE const char* dk_render(const char* recipe, int longEdge, int
     return r;
   });
 }
+// One engine holds the photograph and hands out patches of light; helpers turn them into tiles.
+EMSCRIPTEN_KEEPALIVE const char* dk_job_begin(const char* recipe, int longEdge, int x, int y, int width, int height, int samples) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    ReferenceOptions options;
+    options.samples = samples, options.keepPixels = false;
+    Json r = room->beginReference(Json::parse(recipe), longEdge, {x, y, width, height}, options);
+    r["ok"] = true;
+    return r;
+  });
+}
+EMSCRIPTEN_KEEPALIVE const char* dk_job_patch(int index) {
+  return guarded([&] {
+    patch = room->referencePatch(index);
+    const Region &t = patch.tile, &l = patch.light;
+    return Json{{"ok", true}, {"tile", {t.x, t.y, t.width, t.height}}, {"light", {l.x, l.y, l.width, l.height}}};
+  });
+}
+EMSCRIPTEN_KEEPALIVE const float* dk_job_patch_data() { return patch.logH.data(); }
+EMSCRIPTEN_KEEPALIVE void dk_job_end() { room->endReference(); }
+EMSCRIPTEN_KEEPALIVE const char* dk_helper_begin(const char* recipe, int width, int height, int lightWidth, int lightHeight, int samples) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    ReferenceOptions options;
+    options.samples = samples;
+    room->beginPatches(Json::parse(recipe), width, height, lightWidth, lightHeight, options);
+    return Json{{"ok", true}};
+  });
+}
+EMSCRIPTEN_KEEPALIVE const char* dk_helper_tile(int x, int y, int width, int height, int lx, int ly, int lwidth, int lheight, const float* logH) {
+  return guarded([&] {
+    tile = room->renderPatch({{x, y, width, height}, {lx, ly, lwidth, lheight}, {logH, logH + size_t(3) * lwidth * lheight}});
+    return Json{{"ok", true}};
+  });
+}
+EMSCRIPTEN_KEEPALIVE const uint8_t* dk_helper_pixels() { return tile.pixels.data(); }
 EMSCRIPTEN_KEEPALIVE const uint8_t* dk_pixels() { return room->pixels().data(); }
 EMSCRIPTEN_KEEPALIVE const uint8_t* dk_reference() { return room->decoded().preview.data(); }
 EMSCRIPTEN_KEEPALIVE int dk_reference_width() { return room->decoded().previewWidth; }
 EMSCRIPTEN_KEEPALIVE int dk_reference_height() { return room->decoded().previewHeight; }
-EMSCRIPTEN_KEEPALIVE const char* dk_frame(int width, int height) {
-  return guarded([&] {
-    if (!room) throw std::runtime_error("Profiles are not loaded.");
-    FrameStats s = renderSyntheticFrame(room->engine(), width, height);
-    return Json{{"ok", true}, {"seconds", s.seconds}, {"bufferBytes", s.bufferBytes}, {"checksum", s.checksum}};
-  });
-}
 EMSCRIPTEN_KEEPALIVE double dk_heap() { return double(emscripten_get_heap_size()); }
 }

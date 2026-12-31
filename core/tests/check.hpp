@@ -11,7 +11,7 @@ inline int failures = 0, checks = 0;
     if (!(cond)) {                                              \
       ++failures;                                               \
       std::printf("FAIL %s:%d %s  ", __FILE__, __LINE__, #cond); \
-      std::printf("" __VA_ARGS__);                              \
+      std::printf(" " __VA_ARGS__);                              \
       std::puts("");                                            \
     }                                                           \
   } while (0)

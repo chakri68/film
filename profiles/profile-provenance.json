@@ -68,10 +68,10 @@
    },
    {
     "path": "/grain",
-    "class": "assumed",
-    "units": "um; log-normal sigma",
+    "class": "artistic",
+    "units": "quanta; um; dye amount x um^2; log-normal sigma",
     "uncertainty": "not quantified",
-    "source": "Placeholder until Experiment 3",
+    "source": "Authored so grain is visible at full size. Not a measured granularity",
     "rights": "original to this project"
    }
   ],
@@ -132,6 +132,14 @@
     "units": "relative energy",
     "uncertainty": "not quantified",
     "source": "Planck's law at an assumed 3200 K",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/lens",
+    "class": "assumed",
+    "units": "um on film",
+    "uncertainty": "not quantified",
+    "source": "Assumed blur of the enlarger lens",
     "rights": "original to this project"
    },
    {

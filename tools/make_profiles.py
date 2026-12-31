@@ -30,9 +30,10 @@ def knots(lo, hi, step, fn):
     return {"logH": xs, "dye": [r(fn(x) - base) for x in xs]}
 
 def curves(gamma, shift):
+    # Development moves the toe but not the shoulder: exposure is over before it starts.
     # order: red-, green-, blue-sensitive layer
     per = [(BALANCE[0], 0.0), (1.0, 0.0), (BALANCE[1], 0.0)]
-    return [knots(-3.4, 3.6, 0.1, lambda x, g=g, s=s: s_curve(x, gamma * g, -1.45 + shift + s, 2.5 + shift, 0.17))
+    return [knots(-3.4, 3.6, 0.1, lambda x, g=g, s=s: s_curve(x, gamma * g, -1.45 + shift + s, 2.5, 0.17))
             for g, s in per]
 
 stock = {
@@ -48,7 +49,9 @@ stock = {
             add(bump(445, 40, 34))],
     "base": add(flat(0.07), bump(440, 60, 45, 0.68), bump(540, 30, 35, 0.30)),
     "scatter": {"coreSigmaUm": [4.0, 3.0, 2.5], "haloSigmaUm": [90.0, 60.0, 40.0], "haloShare": [0.035, 0.010, 0.002]},
-    "grain": {"meanRadiusUm": [0.55, 0.5, 0.6], "logSigma": [0.35, 0.35, 0.4], "maxRadiusUm": [2.0, 2.0, 2.2]},
+    # Fast grains are larger. Pairs run from the fastest to the slowest grains.
+    "grain": {"hits": 4, "radiusUm": [[1.5, 0.9], [1.4, 0.85], [1.7, 1.05]],
+              "dyePerGrain": [[0.13, 0.045], [0.12, 0.04], [0.22, 0.075]], "logSigma": 0.3, "maxRadiusRatio": 2.0},
 }
 paper = {
     "schema": "paper@1", "id": "colour-paper@1", "wavelengths": stock["wavelengths"],
@@ -63,6 +66,7 @@ paper = {
 enlarger = {
     "schema": "enlarger@1", "id": "enlarger@1", "wavelengths": stock["wavelengths"],
     "lamp": planck(3200),
+    "lens": {"sigmaUm": 2.5},
     "filters": {"cyan": add(bump(680, 55, 80)), "magenta": add(bump(545, 32, 32)), "yellow": add(bump(440, 55, 32))},
 }
 developer = {
@@ -85,7 +89,7 @@ provenance = {"schema": "provenance@1", "files": {
         A("/dye", "density per unit dye amount", "Authored net lobes including loss of masking coupler"),
         A("/base", "density", "Authored base plus orange mask"),
         A("/scatter", "um; share of exposure", "Placeholder until Experiment 2"),
-        A("/grain", "um; log-normal sigma", "Placeholder until Experiment 3")],
+        A("/grain", "quanta; um; dye amount x um^2; log-normal sigma", "Authored so grain is visible at full size. Not a measured granularity", "artistic")],
     "colour-paper.json": [
         A("/wavelengths", "nm", "Grid set by the specification"),
         A("/sensitivity", "relative, energy, linear", "Authored lobes; peak positions loosely typical of colour paper"),
@@ -95,6 +99,7 @@ provenance = {"schema": "provenance@1", "files": {
     "enlarger.json": [
         A("/wavelengths", "nm", "Grid set by the specification"),
         A("/lamp", "relative energy", "Planck's law at an assumed 3200 K"),
+        A("/lens", "um on film", "Assumed blur of the enlarger lens"),
         A("/filters", "density at unit filtration", "Authored unit filters")],
     "developer.json": [A("/presets", "fraction; scale; dye amount", "Synthetic process variants, uncalibrated")],
     "print-calibration.json": [

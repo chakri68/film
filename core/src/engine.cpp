@@ -1,7 +1,6 @@
 #include "engine.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -336,38 +335,4 @@ Json wedge(const Engine& e, const std::string& process) {
   return rows;
 }
 
-FrameStats renderSyntheticFrame(const Engine& e, int width, int height) {
-  using Clock = std::chrono::steady_clock;
-  const auto start = Clock::now();
-  const size_t n = size_t(width) * height;
-  std::vector<uint16_t> raw(n, 1);
-  std::vector<float> scene(3 * n), scattered(3 * n), negative(3 * n);
-  std::vector<uint16_t> output(3 * n);
-  FrameStats s;
-  s.bufferBytes = raw.size() * 2 + (scene.size() + scattered.size() + negative.size()) * 4 + output.size() * 2;
-  for (int y = 0; y < height; ++y)
-    for (int x = 0; x < width; ++x) {
-      size_t p = 3 * (size_t(y) * width + x);
-      float ev = -7.f + 12.f * x / width, tint = float(y) / height;
-      float v = std::exp2(ev);
-      scene[p] = v * (0.6f + 0.8f * tint), scene[p + 1] = v, scene[p + 2] = v * (1.4f - 0.8f * tint);
-    }
-  std::copy(scene.begin(), scene.end(), scattered.begin());
-  for (int ty = 0; ty < height; ty += 256)
-    for (int tx = 0; tx < width; tx += 256) {
-      for (int y = ty; y < std::min(ty + 256, height); ++y)
-        for (int x = tx; x < std::min(tx + 256, width); ++x) {
-          size_t p = 3 * (size_t(y) * width + x);
-          Vec3 a = e.develop({scattered[p], scattered[p + 1], scattered[p + 2]}, 0, "normal");
-          for (int i = 0; i < 3; ++i) negative[p + i] = float(a[i]);
-          Vec3 rgb = e.display(e.printXYZ(a, 0, {0, 0, 0}), Display::Optimised);
-          for (int i = 0; i < 3; ++i) output[p + i] = uint16_t(std::lround(rgb[i] * 65535));
-        }
-      if (++s.tiles == 1) s.tileSeconds = std::chrono::duration<double>(Clock::now() - start).count();
-    }
-  for (size_t i = 0; i < output.size(); i += 997) s.checksum += output[i];
-  s.checksum += raw[n / 2];
-  s.seconds = std::chrono::duration<double>(Clock::now() - start).count();
-  return s;
-}
 }  // namespace darkroom

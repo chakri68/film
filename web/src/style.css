@@ -5,6 +5,13 @@ body { margin: 0; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100vh; }
 .easel { display: grid; place-items: center; padding: 28px; min-width: 0; min-height: 0; }
 .easel canvas { max-width: 100%; max-height: calc(100vh - 56px); }
+.easel canvas[title] { cursor: zoom-in; }
+figure { margin: 0; display: grid; gap: 10px; justify-items: center; }
+figcaption { color: #a8a8a8; font-variant-numeric: tabular-nums; }
+.wide { width: 100%; margin-bottom: 8px; }
+footer .row { align-items: center; margin-bottom: 8px; }
+footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
+#cancel { flex: 0 0 auto; }
 .empty { color: #a8a8a8; max-width: 32ch; text-align: center; }
 aside { background: #222; padding: 20px; overflow-y: auto; }
 h1 { font-size: 18px; font-weight: 600; margin: 0; }

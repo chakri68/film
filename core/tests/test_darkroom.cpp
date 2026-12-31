@@ -215,7 +215,9 @@ int main(int argc, char** argv) {
   bad("/stock", "kodak", "stock");
   bad("/schemaVersion", 2, "schemaVersion");
   bad("/reconstruction/highlights", "magic", "reconstruction.highlights");
-  bad("/process", "push-one", "process");
+  bad("/process", "push-two", "process");
+  bad("/seed", 1.5, "seed");
+  bad("/seed", -1, "seed");
   bad("/print", 3, "print");
   CHECK(!failure([] { parseRecipe(Json::array()); }).empty());
 

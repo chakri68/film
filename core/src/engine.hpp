@@ -57,14 +57,4 @@ class Engine {
 
 Json wedge(const Engine& e, const std::string& process);
 
-struct FrameStats {
-  double seconds = 0;
-  double tileSeconds = 0;
-  size_t bufferBytes = 0;
-  double checksum = 0;
-  int tiles = 0;
-};
-// Feasibility load: a synthetic frame through the point pipeline in 256 px tiles while
-// holding every full-size buffer that the real renderer is planned to hold.
-FrameStats renderSyntheticFrame(const Engine& e, int width, int height);
 }  // namespace darkroom

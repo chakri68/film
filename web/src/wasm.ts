@@ -1,0 +1,50 @@
+// Loads the WebAssembly engine. Used by the main worker and by the grain helpers.
+export interface Engine {
+  HEAPU8: Uint8Array;
+  UTF8ToString(p: number): string;
+  stringToNewUTF8(s: string): number;
+  _malloc(n: number): number;
+  _free(p: number): void;
+  _dk_load_profiles(p: number): number;
+  _dk_wedge(p: number): number;
+  _dk_open(p: number, n: number): number;
+  _dk_open_picture(p: number, w: number, h: number): number;
+  _dk_render(recipe: number, longEdge: number, draft: number): number;
+  _dk_pixels(): number;
+  _dk_job_begin(recipe: number, longEdge: number, x: number, y: number, w: number, h: number, samples: number): number;
+  _dk_job_patch(index: number): number;
+  _dk_job_patch_data(): number;
+  _dk_job_end(): void;
+  _dk_helper_begin(recipe: number, w: number, h: number, lightW: number, lightH: number, samples: number): number;
+  _dk_helper_tile(x: number, y: number, w: number, h: number, lx: number, ly: number, lw: number, lh: number, light: number): number;
+  _dk_helper_pixels(): number;
+  _dk_heap(): number;
+}
+
+const base = new URL("/wasm/", self.location.origin);
+export async function load(): Promise<{ engine: Engine; profiles: string }> {
+  const { default: create } = await import(/* @vite-ignore */ new URL("darkroom.mjs", base).href);
+  const engine: Engine = await create({ locateFile: (f: string) => new URL(f, base).href });
+  const profiles = await (await fetch(new URL("profiles.json", base))).text();
+  const loaded = withString(engine, profiles, (p) => engine._dk_load_profiles(p));
+  if (!loaded.ok) throw new Error(loaded.error);
+  return { engine, profiles };
+}
+export function withString(e: Engine, s: string, f: (p: number) => number) {
+  const p = e.stringToNewUTF8(s);
+  try {
+    return JSON.parse(e.UTF8ToString(f(p)));
+  } finally {
+    e._free(p);
+  }
+}
+export function withBytes(e: Engine, bytes: Uint8Array | Uint8ClampedArray, f: (p: number) => number) {
+  const p = e._malloc(bytes.length || 1);
+  if (!p) return { ok: false, error: "Not enough memory to open this file." };
+  try {
+    e.HEAPU8.set(bytes, p);
+    return JSON.parse(e.UTF8ToString(f(p)));
+  } finally {
+    e._free(p);
+  }
+}

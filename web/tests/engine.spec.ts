@@ -189,6 +189,97 @@ test("prints with the network off", async ({ page, context }) => {
   expect(readFileSync(await download.path()).subarray(1, 4).toString()).toBe("PNG");
 });
 
+const share = (page: Page) => page.locator("#close-up-status");
+const closeUpPixels = (page: Page) =>
+  page.getByRole("img", { name: "Close-up with grain" }).evaluate((c: HTMLCanvasElement) => {
+    const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+    let hash = 0;
+    for (const v of data) hash = (Math.imul(hash, 31) + v) | 0;
+    return `${c.width}x${c.height}:${hash}`;
+  });
+
+test("close-up matches native", async ({ page }) => {
+  await open(page, campfire);
+  const dir = mkdtempSync(join(tmpdir(), "darkroom-")), region = [1700, 1500, 128, 128] as const;
+  const recipe: Recipe = { ...freshRecipe(), process: "push-one" };
+  writeFileSync(join(dir, "r.json"), JSON.stringify(recipe));
+  run("reference", profiles, campfire, join(dir, "r.json"), "16", join(dir, "p.ppm"), ...region.map(String));
+  const file = readFileSync(join(dir, "p.ppm"));
+  const pixels = file.subarray(file.length - 128 * 128 * 3).toString("base64");
+  const off = await page.evaluate(
+    async ({ recipe, region, pixels }) => {
+      const r = await (window as any).darkroomCall({ type: "closeUp", recipe, region });
+      const want = Uint8Array.from(atob(pixels), (c) => c.charCodeAt(0)), have = r.picture.pixels;
+      let over = 0;
+      for (let i = 0, j = 0; i < have.length; i += 4) for (let c = 0; c < 3; c++, j++) over += Number(Math.abs(have[i + c] - want[j]) > 1);
+      return over / want.length;
+    },
+    { recipe, region, pixels },
+  );
+  expect(off).toBeLessThan(0.0001);
+});
+
+test("close-up follows the settings and repeats exactly", async ({ page }) => {
+  await open(page, campfire);
+  await page.getByRole("img", { name: "Current print" }).click({ position: { x: 3, y: 3 } }); // a corner stays inside the frame
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  const normal = await closeUpPixels(page);
+  expect(normal).toMatch(/^512x512:/);
+  await page.getByText("Push 1").click();
+  await expect(share(page)).toContainText("Developing grain");
+  await page.getByText("Normal", { exact: true }).click(); // overtakes the pushed one
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  expect(await closeUpPixels(page)).toBe(normal);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("img", { name: "Current print" })).toBeVisible();
+});
+
+test("a full-size print can be cancelled quickly and leaves everything usable", async ({ page }) => {
+  await open(page, campfire);
+  const before = await savedRecipe(page);
+  await page.click("#save-full");
+  await expect(page.locator("#export-status")).toContainText("1%", { timeout: 60_000 });
+  await expect(page.locator("#exposure")).toBeDisabled();
+  const start = Date.now();
+  await page.click("#cancel");
+  await expect(page.locator("#save-full")).toBeEnabled();
+  expect(Date.now() - start).toBeLessThan(1000);
+  await expect(problem(page)).toHaveCount(0);
+  expect((await savedRecipe(page)).resolved!.printPixels).toBe(before.resolved!.printPixels);
+});
+
+test("a small picture prints at full size, and old recipes still open", async ({ page }) => {
+  const data = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    (c.width = 300), (c.height = 200);
+    const g = c.getContext("2d")!;
+    (g.fillStyle = "#000"), g.fillRect(0, 0, 300, 200);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  await page.setInputFiles("#photo", asFile("wall.png", Buffer.from(data, "base64")));
+  await expect(status(page)).toHaveText("Print ready.");
+  // Black, because every size of print holds the whole film area and all its grains.
+  const { seed, ...old } = await savedRecipe(page);
+  await page.setInputFiles("#recipe", asFile("old.json", JSON.stringify(old)));
+  await expect(status(page)).toHaveText("Print ready.");
+  expect((await savedRecipe(page)).seed).toBe(seed);
+  await page.click("#close-up");
+  await expect(share(page)).toHaveText("Enlarged 13.3 times, with grain.", { timeout: 60_000 });
+  expect(await closeUpPixels(page)).toMatch(/^512x512:/);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.click("#save-full")]);
+  const png = readFileSync(await download.path());
+  expect(download.suggestedFilename()).toBe("wall-print-full.png");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([300, 200]);
+});
+
+test("timing: close-up", async ({ page }, info) => {
+  await open(page, campfire);
+  const r = await call(page, { type: "closeUp", recipe: freshRecipe(), region: [1700, 1300, 512, 512] });
+  const again = await call(page, { type: "closeUp", recipe: { ...freshRecipe(), exposureEV: 1 }, region: [1700, 1300, 512, 512] });
+  console.log(`[${info.project.name}] 512 px close-up ${(r.milliseconds / 1000).toFixed(1)} s, then one stop brighter ${(again.milliseconds / 1000).toFixed(1)} s, heap ${Math.round(r.heapBytes / 2 ** 20)} MiB`);
+  expect(r.milliseconds).toBeLessThan(30_000);
+});
+
 test("timing: edits", async ({ page }, info) => {
   await open(page, campfire);
   const p95 = (v: number[]) => v.sort((a, b) => a - b)[Math.floor(v.length * 0.95)];
@@ -214,15 +305,19 @@ test("timing: edits", async ({ page }, info) => {
   expect(settled).toBeLessThan(500);
 });
 
-test("timing: three full frames stay under the memory budget", async ({ page }, info) => {
-  await open(page, join(raws, "nasa-iss042e297200.NEF"));
-  const sums = [];
+test("timing: three full-size prints in a row", async ({ page }, info) => {
+  test.setTimeout(20 * 60_000);
+  await open(page, campfire);
+  const hashes = [];
   for (let i = 0; i < 3; i++) {
-    const r = await call(page, { type: "frame", width: 4080, height: 3072 });
-    expect(r.ok, r.error).toBe(true);
+    const r = await page.evaluate(async (recipe) => {
+      const { file, ...reply } = await (window as any).darkroomCall({ type: "fullSize", recipe });
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+      return { ...reply, bytes: file.size, hash: digest.join() };
+    }, freshRecipe());
     expect(r.heapBytes).toBeLessThan(1.5 * 2 ** 30);
-    sums.push(r.frame.checksum);
-    console.log(`[${info.project.name}] frame ${i + 1}: ${(r.milliseconds / 1000).toFixed(1)} s, heap ${Math.round(r.heapBytes / 2 ** 20)} MiB with a 16 MP photo open`);
+    hashes.push(r.hash);
+    console.log(`[${info.project.name}] full 12 MP print ${i + 1}: ${(r.milliseconds / 1000).toFixed(0)} s, heap ${Math.round(r.heapBytes / 2 ** 20)} MiB, PNG ${Math.round(r.bytes / 1e6)} MB`);
   }
-  expect(new Set(sums).size).toBe(1);
+  expect(new Set(hashes).size).toBe(1);
 });
