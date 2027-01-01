@@ -6,4 +6,5 @@ cd "$(dirname "$0")/.."
 [ -d .toolchain/emsdk ] || git clone --depth 1 https://github.com/emscripten-core/emsdk.git .toolchain/emsdk
 .toolchain/emsdk/emsdk install 7.0.5
 .toolchain/emsdk/emsdk activate 7.0.5
-(cd web && npm ci && npx playwright install firefox)
+(cd web && npm ci)
+[ -n "${CI:-}" ] || (cd web && npx playwright install firefox)  # the published build runs no browser tests

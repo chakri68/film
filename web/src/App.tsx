@@ -648,6 +648,7 @@ export function App() {
             <button type="button" id="save-recipe" disabled={!settled} onClick={saveRecipe}>Save recipe</button>
           </div>
           <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and full-size prints draw every grain. Full size can take several minutes. Files stay on this computer.</p>
+          <p className="note"><a href="https://github.com/chakri68/film">Source code</a> · <a href="/wasm/licences.txt">Open-source licences</a></p>
         </footer>
       </aside>
     </main>
