@@ -63,3 +63,5 @@ The print slider had been taking about 50 ms in Chrome whenever the processor wa
 ## A Pixel 8 Pro file
 
 Engine 0.5.1. Newer Pixels give the white balance as the colour of the light (the DNG tag AsShotWhiteXY) instead of camera values. The decoder did not see it, so **Match camera** printed green and the highlight estimate worked from a wrong neutral. It is now read and turned into camera values with the file's own colour matrices. A grey cloth in the test photo comes out neutral. The file's optional lens-distortion correction is still not applied, and the app says so.
+
+Engine 0.5.2 also uses a DNG's forward matrices when it has them, as the DNG specification asks. Of the ten test files only the Pixel 8 Pro's has, and there colours move by about 1 unit of colour strength.

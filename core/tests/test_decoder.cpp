@@ -113,6 +113,7 @@ int main(int argc, char** argv) {
 
     if (name.find("pixel8pro") != std::string::npos) {  // its white balance is given as the colour of the light
       CHECK(d.manifest["balance"]["present"] == true && std::abs(kelvin - 5973) < 50, "%g K", kelvin);
+      CHECK(d.manifest["colour"]["forward"] == true);
       double mean[3]{};  // a grey cloth
       for (int y = d.previewHeight / 10; y < d.previewHeight * 3 / 10; ++y)
         for (int x = d.previewWidth / 2; x < d.previewWidth * 9 / 10; ++x)

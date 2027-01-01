@@ -186,8 +186,9 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
   if (asShot)
     for (int c = 0; c < 3; ++c) gain[c] = col.cam_mul[c] / col.cam_mul[1];
   json matrices = json::array();
-  auto matrixOf = [&](int k) {
-    Mat a{}, cal{};
+  auto matrixOf = [&](int k, Mat& cal) {
+    Mat a{};
+    cal = {};
     double trace = 0;
     for (int r = 0; r < 3; ++r)
       for (int c = 0; c < 3; ++c) {
@@ -195,12 +196,19 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
         cal[r][c] = col.dng_color[k].calibration[r][c];
         if (r == c) trace += cal[r][c];
       }
-    return trace > 0 ? multiply(cal, a) : a;
+    if (!(trace > 0)) cal = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    return multiply(cal, a);
   };
   std::vector<std::pair<double, Mat>> known;  // illuminant kelvin, XYZ to camera
+  std::vector<Mat> forward, unit;  // balanced camera values to XYZ (D50), and this camera against its reference
   for (int k = 0; k < 2 && dng; ++k)
-    if (Mat cmk = matrixOf(k); std::abs(cmk[1][1]) > 0) {  // LibRaw leaves parsedfields unset here
+    if (Mat cal, cmk = matrixOf(k, cal); std::abs(cmk[1][1]) > 0) {  // LibRaw leaves parsedfields unset here
       known.push_back({kelvinOfTag(col.dng_color[k].illuminant), cmk});
+      Mat f{};
+      double white = 0;  // rows of a usable one add up to D50
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) f[r][c] = col.dng_color[k].forwardmatrix[r][c], white += r == 1 ? f[r][c] : 0;
+      if (std::abs(white - 1) < 0.05) forward.push_back(f), unit.push_back(cal);
       json cm = json::array();
       for (int r = 0; r < 3; ++r) cm.push_back({col.dng_color[k].colormatrix[r][0], col.dng_color[k].colormatrix[r][1], col.dng_color[k].colormatrix[r][2]});
       matrices.push_back({{"illuminant", col.dng_color[k].illuminant}, {"xyzToCamera", cm},
@@ -216,14 +224,14 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
     known.push_back({6504, a});
   }
   const bool colour = !known.empty(), two = known.size() == 2 && known[0].first > 0 && known[1].first > 0 && known[0].first != known[1].first;
-  auto blended = [&](double t) {
-    if (!two) return known[0].second;
+  auto mixed = [&](double t, const Mat& first, const Mat& second) {  // by inverse temperature
     const double w = std::clamp((1 / t - 1 / known[1].first) / (1 / known[0].first - 1 / known[1].first), 0.0, 1.0);
     Mat a;
     for (int r = 0; r < 3; ++r)
-      for (int c = 0; c < 3; ++c) a[r][c] = w * known[0].second[r][c] + (1 - w) * known[1].second[r][c];
+      for (int c = 0; c < 3; ++c) a[r][c] = w * first[r][c] + (1 - w) * second[r][c];
     return a;
   };
+  auto blended = [&](double t) { return two ? mixed(t, known[0].second, known[1].second) : known[0].second; };
   if (const auto light = dng && !asShot && colour ? whiteOf(data, size) : std::nullopt) {
     const Vec seen = multiply(blended(kelvinOf(*light)), *light);  // what the camera records of that light
     asShot = seen[0] > 0 && seen[1] > 0 && seen[2] > 0;
@@ -235,6 +243,7 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
   // blending the two matrices by inverse temperature, then adapt that white to D50.
   Mat toXyz{}, raw2xyz{};
   double kelvin = 0;
+  const bool forwards = !forward.empty() && forward.size() == known.size();
   Vec neutral{1 / gain[0], 1, 1 / gain[2]};
   for (double top = *std::max_element(neutral.begin(), neutral.end()); double& v : neutral) v /= top;
   if (colour) {
@@ -254,10 +263,20 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
     for (auto& row : raw2xyz)
       for (double& v : row) v /= y;  // the brightest neutral lands on Y = 1
     toXyz = multiply(adaptation(white, kD50), raw2xyz);
+    if (forwards) {
+      // The file's own way from balanced camera values to D50. It is fitted to real surfaces, so it goes first when
+      // present, as the DNG specification asks. The white found above still says what the light was.
+      const Mat f = two ? mixed(kelvin, forward[0], forward[1]) : forward[0], back = inverse(two ? mixed(kelvin, unit[0], unit[1]) : unit[0]);
+      const Vec reference = multiply(back, neutral);
+      Mat balance{};
+      for (int c = 0; c < 3; ++c) balance[c][c] = 1 / reference[c];
+      toXyz = multiply(f, multiply(balance, back));
+      raw2xyz = multiply(adaptation(kD50, white), toXyz);
+    }
   }
   if (!colour) blockers.push_back("No camera colour matrix. Choose an approximate transform explicitly.");
   m["balance"] = {{"asShotGains", gain}, {"present", asShot}, {"estimatedKelvin", std::round(kelvin)}};
-  m["colour"] = {{"source", dng ? "matrices in the DNG" : "decoder's camera table"}, {"dngMatrices", matrices}, {"present", colour}};
+  m["colour"] = {{"source", dng ? "matrices in the DNG" : "decoder's camera table"}, {"dngMatrices", matrices}, {"present", colour}, {"forward", forwards}};
 
   // --- corrections still owed, each with one owner
   json opcodes = json::array();

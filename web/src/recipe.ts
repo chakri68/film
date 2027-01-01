@@ -20,7 +20,7 @@ export interface Recipe {
   // What this recipe produced when it was saved.
   resolved?: { profiles: Record<string, string>; negative: string; print: string; printPixels: string };
 }
-export const ENGINE = "0.5.1"; // raise whenever the same recipe would print differently
+export const ENGINE = "0.5.2"; // raise whenever the same recipe would print differently
 // Saved pictures carry their recipe after this mark, as its length, a colon and the JSON.
 export const RECIPE_MARK = "darkroom-recipe:";
 export type FileFormat = "jpeg" | "tiff" | "png";
