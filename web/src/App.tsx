@@ -4,6 +4,7 @@ import { Brackets } from "./Brackets";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
 import { MarkLayer, MarkLegend } from "./Marks";
+import { keepOffline, startedWork } from "./offline";
 import { meter, type Reading } from "./meter";
 import { ContactSheet, follow, isPrintOf, lock, LockControls, reduced, type Negative, type Thumbs } from "./Negatives";
 import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
@@ -111,6 +112,7 @@ export function App() {
   const closeUps = useRef<{ at?: [number, number]; width?: number; pictures: Map<Recipe, Picture> }>({ pictures: new Map() }); // finished ones of the current spot
   const gesture = useRef({ what: "", at: 0, held: false });
   const [ready, setReady] = useState(false);
+  const [offline, setOffline] = useState(false); // whether the app can open without internet
   const profiles = useRef<Record<string, string>>({});
   const canvas = useRef<HTMLCanvasElement>(null);
   const screen = useScreen();
@@ -199,6 +201,8 @@ export function App() {
       setStatus("Open a photograph to begin.");
     });
   }, []);
+
+  useEffect(() => void keepOffline(() => setOffline(true)), []);
 
   const enlarged = info ? enlargement(info.frame) : 1;
 
@@ -400,6 +404,7 @@ export function App() {
 
   async function openPhoto(file: File) {
     if (unsaved && !window.confirm("Your locked negatives are not saved. Opening another photograph removes them. Open it anyway?")) return;
+    startedWork();
     setCloseUp(undefined);
     setSpot(undefined);
     setStatus("Reading photograph…");
@@ -436,6 +441,7 @@ export function App() {
     void render(next, false);
   }
   async function openSaved(file: File) {
+    startedWork();
     const saved = await readSaved(file);
     if (!saved) return setProblem(/\.json$/i.test(file.name) ? `${file.name} is not a darkroom recipe or project.` : `${file.name} has no darkroom recipe in it.`);
     if (photo?.sha256 === saved.recipe.source.sha256) {
@@ -733,6 +739,7 @@ export function App() {
           <button type="button" id="save-project" className="wide project" disabled={!settled} onClick={saveProject}>Save project</button>
           <p className="note">A project holds your settings, locked negatives and kept print. Keep it with the photo, which is not inside. Open saved brings it back.</p>
           <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and full-size prints draw the grains one by one. Full size can take several minutes. Files stay on this computer.</p>
+          {offline && <p className="note" id="offline">The darkroom is stored in this browser, so it also opens without internet.</p>}
           <p className="note"><a href="https://github.com/chakri68/film">Source code</a> · <a href="/wasm/licences.txt">Open-source licences</a></p>
         </footer>
       </aside>

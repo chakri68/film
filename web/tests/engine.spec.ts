@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -455,6 +458,72 @@ const closeUpPixels = (page: Page) =>
     for (const v of data) hash = (Math.imul(hash, 31) + v) | 0;
     return `${c.width}x${c.height}:${hash}`;
   });
+
+test("once visited, it opens and works without internet", async ({ page, context }) => {
+  await expect(page.locator("#offline")).toBeVisible({ timeout: 20_000 });
+  await context.setOffline(true);
+  await page.reload();
+  await expect(status(page)).toHaveText("Open a photograph to begin.");
+  await open(page, campfire);
+  await page.click("#close-up"); // needs the grain helpers, which were not loaded before
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save-print")]);
+  expect(readFileSync(await download.path()).subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("a new version takes over when the page opens, and never during work", async ({ browser }) => {
+  // The built app from a server of its own, which can publish another version.
+  const dist = join(root, "web/dist"), sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+  const plain = readFileSync(join(dist, "index.html"), "utf8"), worker = readFileSync(join(dist, "sw.js"), "utf8");
+  let version = 1, honest = true;
+  const types: Record<string, string> = { js: "text/javascript", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json", html: "text/html", txt: "text/plain" };
+  const html = (v: number) => plain.replace("<title>Darkroom", `<title>Darkroom v${v}`);
+  const server = createServer((request, response) => {
+    const path = new URL(request.url!, "http://x").pathname, file = path === "/" ? "/index.html" : path;
+    response.setHeader("content-type", types[file.split(".").pop()!] ?? "application/octet-stream");
+    if (file === "/index.html") return response.end(html(honest ? version : version - 1)); // as a slow server would, the old page
+    if (file === "/sw.js") return response.end(worker.replace(sha(plain), sha(html(version))).replace(/VERSION = "/, `VERSION = "v${version}-`));
+    response.end(readFileSync(join(dist, file)));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage(), address = `http://localhost:${(server.address() as AddressInfo).port}/`;
+    await page.goto(address);
+    await expect(page.locator("#offline")).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveTitle("Darkroom v1");
+    version = 2;
+    await page.reload();
+    await expect(page).toHaveTitle("Darkroom v2", { timeout: 20_000 });
+    await expect(status(page)).toHaveText("Open a photograph to begin.");
+    // With a photo open, it stays.
+    await open(page, campfire);
+    version = 3;
+    const installed = page.evaluate(async () => {
+      const r = (await navigator.serviceWorker.getRegistration())!;
+      await r.update();
+      while (!r.waiting) await new Promise((done) => setTimeout(done, 50));
+    });
+    await installed;
+    await slide(page, "exposure", 2);
+    await savedRecipe(page);
+    await expect(page).toHaveTitle("Darkroom v2");
+    await page.reload(); // the next visit
+    await expect(page).toHaveTitle("Darkroom v3", { timeout: 20_000 });
+    // Files that do not belong together are refused, and the working version stays.
+    (version = 4), (honest = false);
+    await page.reload();
+    await page.waitForTimeout(1500);
+    await expect(page).toHaveTitle("Darkroom v3");
+    await expect(status(page)).toHaveText("Open a photograph to begin.");
+    honest = true;
+    await page.reload();
+    await expect(page).toHaveTitle("Darkroom v4", { timeout: 20_000 });
+  } finally {
+    await context.close();
+    server.close();
+  }
+});
 
 test("close-up matches native", async ({ page }) => {
   await open(page, campfire);

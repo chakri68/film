@@ -27,11 +27,12 @@ export interface Engine {
   _dk_heap(): number;
 }
 
-const base = new URL("/wasm/", self.location.origin);
+declare const __ENGINE_FILES__: string; // from vite.config.ts
+const address = (file: string) => new URL(`/wasm/${file}?v=${__ENGINE_FILES__}`, self.location.origin).href;
 export async function load(): Promise<{ engine: Engine; profiles: string }> {
-  const { default: create } = await import(/* @vite-ignore */ new URL("darkroom.mjs", base).href);
-  const engine: Engine = await create({ locateFile: (f: string) => new URL(f, base).href });
-  const profiles = await (await fetch(new URL("profiles.json", base))).text();
+  const { default: create } = await import(/* @vite-ignore */ address("darkroom.mjs"));
+  const engine: Engine = await create({ locateFile: address });
+  const profiles = await (await fetch(address("profiles.json"))).text();
   const loaded = withString(engine, profiles, (p) => engine._dk_load_profiles(p));
   if (!loaded.ok) throw new Error(loaded.error);
   return { engine, profiles };
