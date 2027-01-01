@@ -310,8 +310,30 @@ Fit exposure and neutral balance on the calibration set once. Report held-out me
 | 3 · Fast | Layer response refitted against Reference, approximate scatter, correlated grain, cached print transforms | Publish side-by-side crops and stage timings. Flag conditions where Fast departs visibly. |
 | 4 · Darkroom release | Second stock, process variants, contact sheet, test strips, undo, export and offline checks | Complete the decisive comparison and browser gate. Reopen a project on a clean machine. |
 | 5 · Research extension | Depth-resolved kinetics, calibration captures, optional cinema print projection | Publish held-out results, failures and parameter provenance. Promote only validated models. |
+| 6 · Interface and motion | The finished experience: a four-step rail, contact sheet, pan and zoom, a visual design of its own, and the animation layer described below | A first-time user makes, compares and saves a print without help. Every action works by keyboard, touch and with reduced motion. Speed budgets from the earlier phases still hold. |
 
 Phase 1 uses deliberately simple versions of each stage: a provisional 3 × 3 layer matrix, one normalised scatter kernel per layer, analytic characteristic curves, no grain, a colour transform sampled from the spectral enlarger and paper model, and a solved print baseline. Phase 2 replaces them with the spectral and stochastic reference. Phase 3 refits the Fast models against it.
+
+### Phase 6: interface and motion
+
+This is the last phase, so that it dresses working tools and not promises. It changes how the darkroom looks and feels and never what it prints.
+
+**Interface**
+
+- Replace the long settings column with the rail of four steps from the photographer experience: stock, expose, develop, print. Show one step at a time and keep the others one click away.
+- Show locked negatives and kept prints as pictures on a contact sheet beneath the print.
+- Pan and zoom smoothly from the whole print to single grains, and keep the position between steps.
+- Give the first visit a sample photograph and a short guided print. Write empty, loading and error states with the same care as the rest.
+- Work on phones and tablets as well as desktops. Meet WCAG 2.2 AA.
+
+**Motion**
+
+- Every animation explains a change: the print sinks into the developer as a new negative appears, the negative is laid on the light table, a test strip is uncovered band by band, a locked negative slides into its sleeve, a picked print comes forward.
+- Motion never delays a result. It starts at once, lasts at most 300 ms, can be interrupted, and shows the finished picture as soon as it exists. Longer motion only accompanies real work, such as a full-size print developing tile by tile.
+- Slider movements are never animated. The print follows the hand directly.
+- The print's own colours and brightness are never animated while it is being judged, and the surround stays neutral.
+- Follow the system's reduced-motion setting with plain cuts that carry the same information.
+- Animate position and opacity only, on the compositor, and hold 60 frames per second on the reference laptop while the engine works.
 
 Start implementation with a synthetic wedge and one real night DNG through the same browser renderer. Keep all profiles versioned from the first commit. Do not wait for physical film scans to build the pipeline. Reserve claims of fidelity to a named film for paired tests.
 
