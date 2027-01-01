@@ -19,6 +19,7 @@ struct Scene {
   Vec neutral{1, 1, 1};        // camera response to the as-shot white, brightest channel 1
   Mat toXyz{};                 // camera RGB to XYZ, not adapted; neutral has Y = 1
   double baselineEV = 0;
+  bool finished = false;       // from a finished picture, whose brightest values are only roughly right
   double umPerPixel() const;   // on a 36 x 24 mm gate, contain fit
 };
 // Approximate scene from a finished 8-bit sRGB picture (RGBA). The tone curve, colour changes and
@@ -39,6 +40,7 @@ struct Extension {
 };
 // Partly clipped channels follow the surviving ones and the colour of nearby unclipped light.
 // Fully clipped areas rise smoothly inward from their edge. Never lowers a value and never
-// raises one by more than capEV stops. Recorded data is left alone.
+// raises one by more than capEV stops. Recorded data is left alone. In a finished picture, values
+// just short of clipping are treated as partly clipped.
 std::vector<Extension> extendHighlights(const Scene& s, double capEV);
 }  // namespace darkroom

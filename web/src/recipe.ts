@@ -20,7 +20,7 @@ export interface Recipe {
   // What this recipe produced when it was saved.
   resolved?: { profiles: Record<string, string>; negative: string; print: string; printPixels: string };
 }
-export const ENGINE = "0.3.0"; // raise whenever the same recipe would print differently
+export const ENGINE = "0.4.0"; // raise whenever the same recipe would print differently
 export const LONG_EDGE = 1024;
 export const CLOSE_UP = 512;
 export const CLOSE_UP_FRAME = 4000; // smaller pictures are enlarged to this long edge, so grain is always seen alike

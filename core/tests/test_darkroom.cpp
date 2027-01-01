@@ -115,6 +115,58 @@ int main(int argc, char** argv) {
         if (peak >= 8) CHECK(std::abs(estimated / real - 1) < std::abs(recorded / real - 1));
       }
   }
+  // --- a warm lamp in a finished picture, whose highlights flatten before they clip
+  {
+    auto flatten = [](double v) { return v < 0.7 ? v : 0.7 + 0.3 * (1 - std::exp(-(v - 0.7) / 0.3)); };
+    auto picture = [&](auto colour) {
+      Scene s;
+      s.width = 360, s.height = 240, s.finished = true;
+      s.rgb.resize(3 * 360 * 240), s.clip.resize(360 * 240);
+      for (int i = 0; i < 360 * 240; ++i) {
+        const Vec light = colour(i % 360, i / 360);
+        for (int c = 0; c < 3; ++c) {
+          double v = flatten(light[c]);
+          v += 0.012 * ((i * 7919 + c * 31) % 13 / 6.0 - 1);  // compression noise
+          if (v >= 0.99) s.clip[i] |= uint8_t(1 << c), v = 1;
+          s.rgb[3 * i + c] = float(v);
+        }
+      }
+      return s;
+    };
+    const Scene wall = picture([](int x, int y) {
+      const double d = std::hypot(x - 180, y - 120), v = 0.2 + 5 * std::exp(-d / 45);
+      return Vec{v, 0.33 * v, 0.05 * v};
+    });
+    double recorded = 0, estimated = 0, brightest = 0;
+    int n = 0;
+    std::vector<float> red(360 * 240);
+    for (int i = 0; i < 360 * 240; ++i) red[i] = wall.rgb[3 * i];
+    for (auto& x : extendHighlights(wall, 3)) {
+      red[x.pixel] = x.rgb[0];
+      if (!wall.clip[x.pixel]) continue;
+      const float* was = &wall.rgb[3 * x.pixel];
+      recorded += std::abs(std::log2(was[1] / was[0] / 0.33)), estimated += std::abs(std::log2(x.rgb[1] / x.rgb[0] / 0.33)), ++n;
+      brightest = std::max(brightest, double(x.rgb[1] / x.rgb[0]));
+    }
+    std::printf("warm glow: green against red is off by %.2f stops as recorded, %.2f estimated, highest ratio %.2f\n", recorded / n, estimated / n, brightest);
+    CHECK(n > 1000 && estimated < 0.35 * recorded && brightest < 0.7);
+    double speckle = 0;  // the largest step between neighbours, in stops
+    for (int y = 0; y < 240; ++y)
+      for (int x = 1; x < 360; ++x) speckle = std::max(speckle, double(std::abs(std::log2(red[y * 360 + x] / red[y * 360 + x - 1]))));
+    std::printf("warm glow: largest step between neighbours %.2f stops\n", speckle);
+    CHECK(speckle < 0.5);
+    // A shaded yellow ball in front of a red wall takes its colour from itself, not from the wall.
+    const Scene ball = picture([](int x, int y) {
+      const double d = std::hypot(x - 180, y - 120) / 70;
+      if (d >= 1) return Vec{0.5, 0.08, 0.05};
+      const double v = 1.6 * std::sqrt(1 - d * d);
+      return Vec{v, 0.75 * v, 0.1 * v};
+    });
+    double worst = 1;
+    for (auto& x : extendHighlights(ball, 3)) worst = std::min(worst, double(x.rgb[1] / x.rgb[0]));
+    std::printf("yellow ball on a red wall: lowest green against red %.2f of a true 0.75\n", worst);
+    CHECK(worst > 0.5);
+  }
   // --- layer matrix and sampled print against the spectral model
   std::printf("layer matrix: rms %.2f stops, worst %.2f stops\n", e.layerFit().rmsStops, e.layerFit().worstStops);
   CHECK(e.layerFit().rmsStops < 0.35);
