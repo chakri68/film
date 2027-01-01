@@ -36,6 +36,11 @@ figcaption span { display: block; }
 figcaption strong { color: #dedede; font-weight: 600; }
 .history { margin-top: 8px; }
 .wide { width: 100%; margin-bottom: 8px; }
+.negatives { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.negatives button { width: 100%; display: grid; text-align: left; background: none; }
+.negatives span { color: #a8a8a8; font-size: 13px; }
+.negatives strong { font-weight: 600; }
+.negatives [aria-current] { border-color: #dedede; box-shadow: inset 3px 0 0 #dedede; }
 footer .row { align-items: center; margin-bottom: 8px; }
 footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 #cancel { flex: 0 0 auto; }

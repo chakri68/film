@@ -47,3 +47,16 @@ export function differences(a: Recipe, b: Recipe) {
   const other = describe(b);
   return describe(a).flatMap(([label, value], i) => (value === other[i][1] ? [] : [{ label, a: value, b: other[i][1] }]));
 }
+
+// Everything that shapes a negative, compared exactly. Print settings and the way of showing it are left out.
+const film = (r: Recipe) => JSON.stringify([r.source.balance, r.reconstruction.highlights, r.reconstruction.maxExtensionEV, r.reconstruction.noise ?? "measured", r.stock, r.exposureEV, r.process, r.seed]);
+export const sameNegative = (a: Recipe, b: Recipe) => film(a) === film(b);
+// One line for each negative: exposure, development, and whatever else is not the same in all of them.
+export function filmNotes(all: Recipe[]) {
+  const lists = all.map((r) => describe({ ...r, print: all[0].print, render: all[0].render }));
+  return all.map((r, n) => {
+    const others = lists[n].filter(([label, value], i) => label !== "Film exposure" && label !== "Development" && lists.some((list) => list[i][1] !== value));
+    const developed = { "pull-one": "pulled 1 stop", normal: "normal development", "push-one": "pushed 1 stop" }[r.process];
+    return [`${stops(r.exposureEV)} EV`, developed, ...others.map(([label, value]) => `${label.toLowerCase()}: ${value.toLowerCase()}`)].join(", ");
+  });
+}

@@ -5,6 +5,7 @@ import { Brackets } from "./Brackets";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
 import { meter, type Reading } from "./meter";
+import { follow, lock, Negatives, type Negative } from "./Negatives";
 import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
@@ -82,6 +83,13 @@ export function App() {
   const latest = useRef(recipe);
   latest.current = recipe;
   const [history, setHistory] = useState(UNTOUCHED);
+  const [negatives, setNegatives] = useState<Negative[]>([]); // locked ones of this photo
+  const before = useRef(recipe);
+  useEffect(() => {
+    const was = before.current;
+    before.current = recipe;
+    setNegatives((all) => follow(all, was, recipe));
+  }, [recipe]);
   const [saving, setSaving] = useState(false); // choosing how to save at full size
   const [format, setFormat] = useState<FileFormat>("jpeg");
   const [withRecipe, setWithRecipe] = useState(true);
@@ -367,6 +375,7 @@ export function App() {
     }
     window.clearTimeout(settle.current);
     setHistory(UNTOUCHED);
+    setNegatives([]);
     setKept(undefined);
     setStrip(false);
     setBrackets(false);
@@ -577,6 +586,12 @@ export function App() {
             <button type="button" id="table" className="wide" disabled={!table && !settled} onClick={() => view({ table: !table })}>
               {table ? "Back to the print" : "View the negative"}
             </button>
+            <Negatives
+              all={negatives} recipe={recipe} settled={settled}
+              onLock={() => setNegatives(lock(negatives, recipe))}
+              onUnlock={(n) => setNegatives(negatives.filter((other) => other !== n))}
+              onPick={(n) => change({ ...n.recipe, render: recipe.render })}
+            />
           </section>
           <section>
             <h2>Print</h2>

@@ -575,6 +575,57 @@ test("one drag is one step, however long it pauses", async ({ page }) => {
   await expect(page.locator("#undo")).toBeDisabled();
 });
 
+test("a locked negative stays as it was while others are tried", async ({ page }) => {
+  await open(page, campfire);
+  const locked = page.getByRole("list", { name: "Locked negatives" }).getByRole("button");
+  await slide(page, "print-exposure", 2);
+  await savedRecipe(page); // settled
+  await page.click("#lock");
+  await expect(locked).toHaveText(["Negative 10 EV, normal development"]);
+  await slide(page, "yellow", 2); // printing goes on, from the same negative
+  const first = await savedRecipe(page);
+  await expect(page.locator("#lock-note")).toContainText("Printing from negative 1.");
+
+  await page.locator(".choice").getByText("Push 1").click();
+  await slide(page, "exposure", -3);
+  await slide(page, "print-exposure", -5);
+  const second = await savedRecipe(page);
+  expect(second.resolved!.negative).not.toBe(first.resolved!.negative);
+  await expect(page.locator("#lock-note")).toContainText("a new negative, not locked yet");
+  await page.click("#lock");
+  await expect(locked).toHaveText(["Negative 10 EV, normal development", "Negative 2−1 EV, pushed 1 stop"]);
+  await expect(locked.nth(1)).toHaveAttribute("aria-current", "true");
+
+  await locked.nth(0).click(); // the same negative and the print last made from it, to the last pixel
+  expect(await savedRecipe(page)).toEqual(first);
+  await page.click("#undo"); // going back is one step
+  expect(await savedRecipe(page)).toEqual(second);
+
+  // Film settings that only pass over a locked negative leave its print alone.
+  await page.locator(".choice").getByText("Pull 1").click();
+  await slide(page, "print-exposure", 9);
+  await page.locator(".choice").getByText("Push 1").click();
+  expect((await savedRecipe(page)).resolved!.negative).toBe(second.resolved!.negative);
+  await locked.nth(1).click();
+  expect(await savedRecipe(page)).toEqual(second);
+
+  // The way of showing it belongs to the screen, and anything else that differs is named.
+  await page.locator(".choice").getByText("Paper proof").click();
+  await page.locator(".choice").getByText("Vivid").click();
+  await savedRecipe(page);
+  await page.click("#lock");
+  await expect(locked.nth(2)).toContainText("film: vivid");
+  await locked.nth(0).click();
+  const proof = await savedRecipe(page);
+  expect([proof.render.display, proof.stock, proof.resolved!.print]).toEqual(["print-proof", first.stock, first.resolved!.print]);
+
+  await page.click("#unlock");
+  await expect(locked).toHaveCount(2);
+  expect(await savedRecipe(page)).toEqual(proof); // only the list changes
+  await open(page, portrait);
+  await expect(locked).toHaveCount(0);
+});
+
 test("an opened recipe can be undone", async ({ page }) => {
   await open(page, campfire);
   const before = await savedRecipe(page);

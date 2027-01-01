@@ -10,4 +10,4 @@
 
 Checks: the fast table is within 1.5 of 255 levels of the exact spectral calculation from -6 to +8 stops in all three processes, more exposure never lets more light through, and the browser agrees with the native engine to within one level.
 
-Limits: a few deep oranges are purer than sRGB can show and are clipped. There is no close-up of the negative with single grains, no saving it as a picture, and no locking of a negative as the specification describes.
+Limits: a few deep oranges are purer than sRGB can show and are clipped. There is no close-up of the negative with single grains, and no saving it as a picture.
