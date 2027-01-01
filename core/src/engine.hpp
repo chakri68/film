@@ -15,6 +15,7 @@ struct PrintTransform {
   Vec3 low{}, scale{};
   std::vector<float> grid;  // n^3 x 3, and one unused value
   void apply(const float* dyes, float* rgb) const;
+  void apply(const float* dyes, uint8_t* rgba, size_t count) const;  // the same for many, as 8 bits
 };
 // One spot on its way through the enlarger and paper.
 struct PrintTrace {

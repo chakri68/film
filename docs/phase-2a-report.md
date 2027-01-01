@@ -34,12 +34,12 @@ A plain wall and a hard edge, 96 × 96 pixels at 9 µm, average of eight seeds w
 | 16 | 0.4547 | 0.000385 | 0.7300 | 0.000676 |
 | 64 | 0.4547 | 0.000386 | 0.7300 | 0.000675 |
 
-From 16 to 64 samples the variance changes by less than 3% and the mean dye by less than 0.005, on both patches. The program uses 16. The specification asks for two successive refinements inside those limits. Only the last one, 16 to 64, is.
+From 16 to 64 samples the variance changes by less than 3% and the mean dye by less than 0.005, on both patches. The program uses 16. The second refinement the specification asks for, and the power spectrum, came later: see `phase-2-report.md`.
 
 ## What was checked
 
 - The average over many grains follows every characteristic curve within 0.0007 dye amount.
-- Uniform fields at five exposures, three processes and eight seeds: the mean is within 0.005, the variance agrees with theory, the layers are independent, and nothing repeats at the 16 µm cells that seed the grains. The full radial power spectrum was not measured.
+- Uniform fields at five exposures, three processes and eight seeds: the mean is within 0.005, the variance agrees with theory, the layers are independent, and nothing repeats at the 16 µm cells that seed the grains.
 - A push, or more exposure, only adds grains. Every grain developed before is still there.
 - Pushing at equal exposure raises granularity variance by 27% to 66%, most in the shadows.
 - Tiles agree with the whole frame within 0.00002 dye, including edges and corners.

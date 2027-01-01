@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <chrono>
+#include <complex>
 #include <thread>
 
 #include "check.hpp"
@@ -36,6 +37,35 @@ static void parallel(int n, F f) {
   for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); ++i)
     t.emplace_back([&] { for (int k; (k = next++) < n;) f(k); });
   for (auto& x : t) x.join();
+}
+// Power of a square field by frequency, in both directions: value at k cycles per field, scaled so that white noise gives variance x cell area.
+static std::vector<double> power(const DyePlane& d) {
+  const int n = d.width;
+  double mean = 0;
+  for (float v : d.dye) mean += v / (double(n) * n);
+  std::vector<std::complex<double>> a(size_t(n) * n);
+  for (size_t i = 0; i < a.size(); ++i) a[i] = d.dye[i] - mean;
+  auto transform = [n](std::complex<double>* x, size_t step) {
+    for (int i = 1, j = 0; i < n; ++i) {
+      int bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) std::swap(x[i * step], x[j * step]);
+    }
+    for (int len = 2; len <= n; len *= 2)
+      for (int k = 0; k < len / 2; ++k) {
+        const auto turn = std::polar(1.0, -2 * M_PI * k / len);
+        for (int i = k; i < n; i += len) {
+          const auto u = x[i * step], v = x[(i + len / 2) * step] * turn;
+          x[i * step] = u + v, x[(i + len / 2) * step] = u - v;
+        }
+      }
+  };
+  for (int y = 0; y < n; ++y) transform(&a[size_t(y) * n], 1);
+  for (int x = 0; x < n; ++x) transform(&a[x], n);
+  std::vector<double> out(a.size());
+  for (size_t i = 0; i < a.size(); ++i) out[i] = std::norm(a[i]) * d.cell * d.cell / (double(n) * n);
+  return out;
 }
 static void renderAll(Darkroom& d) { parallel(d.referenceTiles(), [&](int i) { d.renderReferenceTile(i); }); }
 
@@ -92,6 +122,51 @@ int main(int argc, char** argv) {
     }
 
   lap("fields");
+  // --- the pattern's spectrum: coarse detail as strong as the model says, finer detail only falling away, and no
+  // trace of the 16 um generator cells. Normal, push at the same exposure, and push at the same density.
+  {
+    constexpr int kN = 256, kFields = 24, kLattice = 32;  // 2 um cells, so 32 cycles per field are 16 um
+    double same[3];
+    for (int c = 0; c < 3; ++c) {
+      double lo = -3, hi = 3;
+      for (int i = 0; i < 50; ++i) (m.mean(c, (lo + hi) / 2, "push-one") < m.mean(c, 0, "normal") ? lo : hi) = (lo + hi) / 2;
+      same[c] = lo;
+    }
+    struct Case { const char *name, *process; bool matched; };
+    for (const Case& k : {Case{"normal", "normal", false}, Case{"push, same exposure", "push-one", false}, Case{"push, same density", "push-one", true}})
+      for (int c = 0; c < 3; ++c) {
+        const double level = k.matched ? same[c] : 0;
+        std::vector<std::vector<double>> each(kFields);
+        parallel(kFields, [&](int i) {
+          DyePlane d = plane(kN, 2, 512.0 * (i % 5), 512.0 * (i / 5));
+          depositGrains(m, k.process, scaleOf(k.process), c, 500 + i, uniform(level), d);
+          each[i] = power(d);
+        });
+        std::vector<double> all(size_t(kN) * kN);
+        for (auto& p : each)
+          for (size_t i = 0; i < all.size(); ++i) all[i] += p[i] / kFields;
+        auto at = [&](int x, int y) { return all[size_t((y + kN) % kN) * kN + (x + kN) % kN]; };
+        auto ring = [&](double from, double to) {
+          double sum = 0, n = 0;
+          for (int y = -kN / 2; y < kN / 2; ++y)
+            for (int x = -kN / 2; x < kN / 2; ++x)
+              if (const double f = std::hypot(x, y); f >= from && f < to) sum += at(x, y), ++n;
+          return sum / n;
+        };
+        const double want = m.variance(c, level, k.process), coarse = ring(1, 8);
+        const double rings[] = {coarse, ring(8, 16), ring(16, 28), ring(28, 36), ring(36, 64), ring(64, 100), ring(100, 128)};
+        const double axes = (at(kLattice, 0) + at(-kLattice, 0) + at(0, kLattice) + at(0, -kLattice) + at(2 * kLattice, 0) * rings[3] / ring(60, 68) + at(0, 2 * kLattice) * rings[3] / ring(60, 68)) / 6;
+        if (c == 1) {
+          std::printf("%-20s power against the coarsest, at 126/43/23/16/10/6/4.5 um:", k.name);
+          for (double v : rings) std::printf(" %.3f", v / coarse);
+          std::printf(", variance %.4g\n", want);
+        }
+        CHECK(std::abs(coarse / want - 1) < 0.1, "%s layer %d: coarse power %g, model %g", k.name, c, coarse, want);
+        for (int i = 1; i < 7; ++i) CHECK(rings[i] < 1.05 * rings[i - 1], "%s layer %d: ring %d rises", k.name, c, i);
+        CHECK(axes < 1.6 * rings[3], "%s layer %d: the generator cells show, %.2f", k.name, c, axes / rings[3]);
+      }
+  }
+  lap("spectrum");
   // --- pushing or exposing more only adds grains, in the same places
   auto ids = [&](const char* process, double level, uint32_t seed = 7) {
     std::vector<Grain> seen;
@@ -302,25 +377,31 @@ int main(int argc, char** argv) {
   };
   for (const char* process : {"normal", "push-one"})
     for (auto [name, r] : {std::pair{"wall", Region{300, 20, 96, 96}}, std::pair{"edge", Region{1452, 20, 96, 96}}}) {
-      Look mean[4]{}, all[32];
+      Look mean[5]{}, all[40];
       Json warm = recipe();
       warm["process"] = process;
       d.beginReference(warm, 0, r);  // copies below then share the prepared light and print table
       const Region where = r;
       const char* how = process;
-      parallel(32, [&](int i) {
+      parallel(40, [&](int i) {
         Darkroom own = d;
-        all[i] = look(own, where, how, 64 >> (2 * (i % 4)), 1 + i / 4);  // the slow ones start first
+        all[i] = look(own, where, how, 256 >> (2 * (i / 8)), 1 + i % 8);  // the slow ones start first
       });
-      for (int k = 0; k < 4; ++k)
+      for (int k = 0; k < 5; ++k)
         for (int seed = 0; seed < 8; ++seed) {
-          const Look& l = all[4 * seed + 3 - k];
+          const Look& l = all[8 * (4 - k) + seed];
           mean[k].light += l.light / 8, mean[k].sd += l.sd * l.sd / 8, mean[k].amount += l.amount / 8;
         }
-      std::printf("%-8s %s  samples 1/4/16/64: print %.4f %.4f %.4f %.4f, variance %.3g %.3g %.3g %.3g\n", process, name, mean[0].light, mean[1].light,
-                  mean[2].light, mean[3].light, mean[0].sd, mean[1].sd, mean[2].sd, mean[3].sd);
-      CHECK(std::abs(mean[3].amount - mean[2].amount) < 0.005 && std::abs(mean[3].light - mean[2].light) < 0.005);
-      CHECK(std::abs(mean[3].sd / mean[2].sd - 1) < 0.03, "variance still changes by %.1f%%", 100 * (mean[3].sd / mean[2].sd - 1));
+      std::printf("%-8s %s  samples 1/4/16/64/256: print", process, name);
+      for (auto& l : mean) std::printf(" %.4f", l.light);
+      std::printf(", variance");
+      for (auto& l : mean) std::printf(" %.3g", l.sd);
+      std::printf("\n");
+      // Two refinements in a row stay within the limits, from the 16 samples the program uses.
+      for (int k = 3; k < 5; ++k) {
+        CHECK(std::abs(mean[k].amount - mean[k - 1].amount) < 0.005 && std::abs(mean[k].light - mean[k - 1].light) < 0.005);
+        CHECK(std::abs(mean[k].sd / mean[k - 1].sd - 1) < 0.03, "variance still changes by %.1f%%", 100 * (mean[k].sd / mean[k - 1].sd - 1));
+      }
     }
   lap("convergence");
   // --- grain keeps the average tone, and black and white stay clean

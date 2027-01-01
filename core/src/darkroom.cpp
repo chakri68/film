@@ -327,12 +327,7 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   }
   if (const std::string key = negativeKey + "|" + transformKey; key != v.pixelsKey) {
     v.pixels.resize(size_t(w) * h * 4);
-    for (size_t i = 0, n = size_t(w) * h; i < n; ++i) {
-      float rgb[3];
-      transform_.apply(&v.negative[3 * i], rgb);
-      for (int c = 0; c < 3; ++c) v.pixels[4 * i + c] = uint8_t(rgb[c] * 255 + 0.5f);
-      v.pixels[4 * i + 3] = 255;
-    }
+    transform_.apply(v.negative.data(), v.pixels.data(), size_t(w) * h);
     v.pixelsKey = key;
     computed.push_back("print");
   }
@@ -432,7 +427,7 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   const Recipe r = parseRecipe(recipe);
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   const int s = options.samples;
-  if (s != 1 && s != 4 && s != 16 && s != 64) throw std::runtime_error("Samples must be 1, 4, 16 or 64.");
+  if (s != 1 && s != 4 && s != 16 && s != 64 && s != 256) throw std::runtime_error("Samples must be 1, 4, 16, 64 or 256.");
   const int source = std::max(scene_.width, scene_.height);
   if (longEdge == 0) longEdge = source;
   if (longEdge < 16 || longEdge > 20000) throw std::runtime_error("The print size must be between 16 and 20000 pixels.");

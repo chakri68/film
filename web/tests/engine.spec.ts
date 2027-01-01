@@ -586,6 +586,7 @@ test("timing: edits", async ({ page }, info) => {
           const reply = await (window as any).darkroomCall({ type: "render", recipe: r, longEdge, draft });
           if (!reply.ok) throw new Error(reply.error);
           times.push(performance.now() - start);
+          await new Promise((next) => setTimeout(next, 30)); // as by hand: a processor saving power slows down in such gaps
         }
         return times;
       },

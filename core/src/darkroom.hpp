@@ -26,7 +26,7 @@ struct Region {
   int x = 0, y = 0, width = 0, height = 0;
 };
 struct ReferenceOptions {
-  int samples = 16;     // film cells per output pixel: 1, 4, 16 or 64
+  int samples = 16;     // film cells per output pixel: 1, 4, 16, 64 or 256
   bool grain = true;    // off gives the grain-free average, for comparison
   bool keepDyes = false;  // also store mean dye amounts per pixel, for measurement
   bool sixteen = false;    // also give each tile in 16 bits per channel

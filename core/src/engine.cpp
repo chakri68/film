@@ -306,34 +306,56 @@ PrintTransform Engine::printTransform(double ev, const Vec3& cmy, Display mode, 
       }
   return t;
 }
+namespace {
 // Three colours at once and without jumps: grain makes the values of neighbours unpredictable.
-void PrintTransform::apply(const float* dyes, float* rgb) const {
-  typedef float Four __attribute__((vector_size(16)));
-  auto load = [](const float* p) {
+typedef float Four __attribute__((vector_size(16)));
+typedef int32_t Whole __attribute__((vector_size(16)));
+Four all(float v) { return Four{v, v, v, v}; }
+Four within(Four v, Four most) {
+  const Four zero{};
+  v = v < zero ? zero : v;
+  return v > most ? most : v;
+}
+struct Lookup {
+  const float* grid;
+  Four low, scale, end, last;
+  size_t dr, dg;
+  explicit Lookup(const PrintTransform& t)
+      : grid(t.grid.data()), low{float(t.low[0]), float(t.low[1]), float(t.low[2]), 0}, scale{float(t.scale[0]), float(t.scale[1]), float(t.scale[2]), 0},
+        end(all(float(t.n - 1))), last(all(float(t.n - 2))), dr(size_t(t.n) * t.n * 3), dg(size_t(t.n) * 3) {}
+  static Four load(const float* p) {
     Four v;
     std::memcpy(&v, p, sizeof v);  // the fourth value is not used; `grid` has one to spare at its end
     return v;
-  };
-  auto within = [](Four v, Four most) {
-    const Four zero{};
-    v = v < zero ? zero : v;
-    return v > most ? most : v;
-  };
-  const float end = float(n - 1), last = float(n - 2);
-  const Four v = within(Four{float((dyes[0] - low[0]) * scale[0]), float((dyes[1] - low[1]) * scale[1]), float((dyes[2] - low[2]) * scale[2]), 0}, Four{end, end, end, end});
-  const Four cell = within(v, Four{last, last, last, last});
-  const int i[3] = {int(cell[0]), int(cell[1]), int(cell[2])};
-  const float f[3] = {v[0] - i[0], v[1] - i[1], v[2] - i[2]};
-  const float* p = &grid[((size_t(i[0]) * n + i[1]) * n + i[2]) * 3];
-  const size_t dr = size_t(n) * n * 3, dg = size_t(n) * 3;
-  auto along = [&](const float* q) {
-    const Four a = load(q);
-    return a + f[2] * (load(q + 3) - a);
-  };
-  Four a = along(p), d = along(p + dr);
-  a += f[1] * (along(p + dg) - a), d += f[1] * (along(p + dr + dg) - d);
-  const Four out = within(a + f[0] * (d - a), Four{1, 1, 1, 1});
+  }
+  Four operator()(Four dyes) const {
+    const Four v = within((dyes - low) * scale, end);
+    const Whole cell = __builtin_convertvector(within(v, last), Whole);
+    const Four f = v - __builtin_convertvector(cell, Four);
+    const Four fr = all(f[0]), fg = all(f[1]), fb = all(f[2]);
+    const float* p = grid + size_t(cell[0]) * dr + size_t(cell[1]) * dg + size_t(cell[2]) * 3;
+    auto along = [&](const float* q) {
+      const Four a = load(q);
+      return a + fb * (load(q + 3) - a);
+    };
+    Four a = along(p), d = along(p + dr);
+    a += fg * (along(p + dg) - a), d += fg * (along(p + dr + dg) - d);
+    return within(a + fr * (d - a), all(1));
+  }
+};
+}  // namespace
+void PrintTransform::apply(const float* dyes, float* rgb) const {
+  const Four out = Lookup(*this)(Four{dyes[0], dyes[1], dyes[2], 0});
   for (int c = 0; c < 3; ++c) rgb[c] = out[c];
+}
+void PrintTransform::apply(const float* dyes, uint8_t* rgba, size_t count) const {
+  const Lookup look(*this);
+  for (size_t i = 0; i < count; ++i, dyes += 3, rgba += 4) {
+    const Four in = i + 1 < count ? Lookup::load(dyes) : Four{dyes[0], dyes[1], dyes[2], 0};
+    const Whole v = __builtin_convertvector(look(in) * all(255) + all(0.5f), Whole);
+    const uint32_t packed = uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16 | 0xff000000u;
+    std::memcpy(rgba, &packed, 4);
+  }
 }
 
 Json wedge(const Engine& e, const std::string& process) {
