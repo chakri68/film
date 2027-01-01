@@ -29,6 +29,7 @@ struct ReferenceOptions {
   int samples = 16;     // film cells per output pixel: 1, 4, 16 or 64
   bool grain = true;    // off gives the grain-free average, for comparison
   bool keepDyes = false;  // also store mean dye amounts per pixel, for measurement
+  bool sixteen = false;    // also give each tile in 16 bits per channel
   bool keepPixels = true;  // off when the tiles are rendered elsewhere
 };
 
@@ -47,6 +48,7 @@ struct TilePatch {
 };
 struct TileImage {
   std::vector<uint8_t> pixels;  // RGBA
+  std::vector<uint16_t> deep;   // RGB, when asked for
   std::vector<float> dyes;
 };
 TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch);

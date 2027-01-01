@@ -83,11 +83,11 @@ EMSCRIPTEN_KEEPALIVE const char* dk_job_patch(int index) {
 }
 EMSCRIPTEN_KEEPALIVE const float* dk_job_patch_data() { return patch.logH.data(); }
 EMSCRIPTEN_KEEPALIVE void dk_job_end() { room->endReference(); }
-EMSCRIPTEN_KEEPALIVE const char* dk_helper_begin(const char* recipe, int width, int height, int lightWidth, int lightHeight, int samples) {
+EMSCRIPTEN_KEEPALIVE const char* dk_helper_begin(const char* recipe, int width, int height, int lightWidth, int lightHeight, int samples, int sixteen) {
   return guarded([&] {
     if (!room) throw std::runtime_error("Profiles are not loaded.");
     ReferenceOptions options;
-    options.samples = samples;
+    options.samples = samples, options.sixteen = sixteen != 0;
     room->beginPatches(Json::parse(recipe), width, height, lightWidth, lightHeight, options);
     return Json{{"ok", true}};
   });
@@ -99,6 +99,7 @@ EMSCRIPTEN_KEEPALIVE const char* dk_helper_tile(int x, int y, int width, int hei
   });
 }
 EMSCRIPTEN_KEEPALIVE const uint8_t* dk_helper_pixels() { return tile.pixels.data(); }
+EMSCRIPTEN_KEEPALIVE const uint16_t* dk_helper_deep() { return tile.deep.data(); }
 EMSCRIPTEN_KEEPALIVE const uint8_t* dk_pixels() { return room->pixels().data(); }
 EMSCRIPTEN_KEEPALIVE const uint8_t* dk_reference() { return room->decoded().preview.data(); }
 EMSCRIPTEN_KEEPALIVE int dk_reference_width() { return room->decoded().previewWidth; }

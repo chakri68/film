@@ -24,6 +24,10 @@ figcaption strong { color: #dedede; font-weight: 600; }
 footer .row { align-items: center; margin-bottom: 8px; }
 footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 #cancel { flex: 0 0 auto; }
+#saving { background: #2b2b2b; border: 1px solid #4a4a4a; border-radius: 4px; padding: 4px 12px 12px; margin-bottom: 8px; }
+#estimate { margin: 10px 0 12px; font-variant-numeric: tabular-nums; }
+.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.check input { margin: 0; width: 16px; height: 16px; }
 .sheet { position: relative; display: grid; }
 .inspecting { align-content: safe center; gap: 16px; overflow-y: auto; }
 .easel.inspecting figure:has(figcaption) canvas { max-height: max(200px, calc(100vh - 410px)); }
@@ -58,7 +62,7 @@ footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
   .reading { grid-column: 1 / -1; }
 }
 .empty { color: #a8a8a8; max-width: 32ch; text-align: center; }
-aside { background: #222; padding: 20px; overflow-y: auto; }
+aside { position: relative; background: #222; padding: 20px; overflow-y: auto; }
 h1 { font-size: 18px; font-weight: 600; margin: 0; }
 h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
 header p { margin: 4px 0 12px; }

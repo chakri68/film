@@ -416,7 +416,7 @@ struct Decode {  // encoded sRGB, 0 to 1, to light
     return v[i] + (t - i) * (v[i + 1] - v[i]);
   }
 };
-uint8_t encode8(double v) { return uint8_t(std::lround(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(std::min(v, 1.0), 1 / 2.4) - 0.055))); }
+double encode(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(std::min(v, 1.0), 1 / 2.4) - 0.055; }
 }  // namespace
 
 Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, ReferenceOptions options) {
@@ -532,6 +532,7 @@ TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTran
   }
   TileImage out;
   out.pixels.assign(size_t(w) * h * 4, 255);
+  if (job.options.sixteen) out.deep.resize(size_t(w) * h * 3);
   if (job.options.keepDyes) out.dyes.resize(size_t(w) * h * 3);
   const double share = 1.0 / job.options.samples;
   const int stride = dye[0].width;
@@ -549,7 +550,9 @@ TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTran
       }
       const size_t to = size_t(y) * w + x;
       for (int c = 0; c < 3; ++c) {
-        out.pixels[4 * to + c] = encode8(sum[c] * share);
+        const double v = encode(sum[c] * share);
+        out.pixels[4 * to + c] = uint8_t(std::lround(255 * v));
+        if (!out.deep.empty()) out.deep[3 * to + c] = uint16_t(std::lround(65535 * v));
         if (!out.dyes.empty()) out.dyes[3 * to + c] = float(amount[c] * share);
       }
     }

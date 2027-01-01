@@ -241,17 +241,19 @@ test("a full-size print can be cancelled quickly and leaves everything usable", 
   await open(page, campfire);
   const before = await savedRecipe(page);
   await page.click("#save-full");
+  await page.click("#save-now"); // without waiting for the estimate
   await expect(page.locator("#export-status")).toContainText("1%", { timeout: 60_000 });
   await expect(page.locator("#exposure")).toBeDisabled();
   const start = Date.now();
   await page.click("#cancel");
-  await expect(page.locator("#save-full")).toBeEnabled();
+  await expect(page.locator("#save-now")).toBeEnabled();
   expect(Date.now() - start).toBeLessThan(1000);
   await expect(problem(page)).toHaveCount(0);
   expect((await savedRecipe(page)).resolved!.printPixels).toBe(before.resolved!.printPixels);
 });
 
-test("a small picture prints at full size, and old recipes still open", async ({ page }) => {
+test("a small picture prints at full size, and old recipes still open", async ({ page }, info) => {
+  test.setTimeout(240_000);
   const data = await page.evaluate(() => {
     const c = document.createElement("canvas");
     (c.width = 300), (c.height = 200);
@@ -269,10 +271,43 @@ test("a small picture prints at full size, and old recipes still open", async ({
   await page.click("#close-up");
   await expect(share(page)).toHaveText("Enlarged 13.3 times, with grain.", { timeout: 60_000 });
   expect(await closeUpPixels(page)).toMatch(/^512x512:/);
-  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.click("#save-full")]);
-  const png = readFileSync(await download.path());
-  expect(download.suggestedFilename()).toBe("wall-print-full.png");
-  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([300, 200]);
+  await page.keyboard.press("Escape");
+  const files: Record<string, Buffer> = {}, settings = await savedRecipe(page);
+  for (const [name, end] of [["PNG", "png"], ["TIFF", "tif"], ["JPEG", "jpg"]]) {
+    await page.click("#save-full");
+    await page.locator("#saving").getByText(name, { exact: true }).click();
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0); // only the sidebar scrolls
+    await expect(page.locator("#estimate")).toContainText("300 × 200. Takes about", { timeout: 60_000 });
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.click("#save-now")]);
+    expect(download.suggestedFilename()).toBe(`wall-print-full.${end}`);
+    await download.saveAs(info.outputPath(`print.${end}`));
+    files[end] = readFileSync(info.outputPath(`print.${end}`));
+    await expect(page.locator("#saving")).toHaveCount(0);
+  }
+  // An independent reader gets the same picture, size, profile and recipe from each.
+  const seen = JSON.parse(execFileSync("python3", [join(import.meta.dirname, "read_prints.py"), ...["png", "tif", "jpg"].map((e) => info.outputPath(`print.${e}`))]).toString());
+  expect(seen.size).toEqual([[300, 200], [300, 200], [300, 200]]);
+  expect(seen.tiffBits).toEqual([16, 16, 16]);
+  expect(seen.tiffAgainstPng).toBeLessThanOrEqual(0.51); // of 255
+  expect(seen.tiffFiner).toBe(true);
+  expect(seen.jpegAgainstPng).toBeLessThan(3);
+  expect(seen.profileError).toBeLessThan(1.01); // of 255, converting to the reader's own sRGB
+  expect(seen.private).toEqual([]);
+  // Settings come back from a picture, and a file without them says so.
+  for (const end of ["png", "tif", "jpg"]) {
+    await slide(page, "exposure", 3);
+    await page.setInputFiles("#recipe", asFile(`print.${end}`, files[end]));
+    await expect(page.locator('output[for="exposure"]')).toHaveText("0 EV");
+    expect((await savedRecipe(page)).resolved).toEqual(settings.resolved);
+  }
+  await page.click("#save-full");
+  await page.uncheck("#with-recipe");
+  const [bare] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.click("#save-now")]);
+  const plain = readFileSync(await bare.path());
+  expect(plain.includes("darkroom-recipe")).toBe(false);
+  expect(plain.includes("shown as screen")).toBe(true);
+  await page.setInputFiles("#recipe", asFile("plain.jpg", plain));
+  await expect(problem(page)).toHaveText("plain.jpg has no darkroom recipe in it.");
 });
 
 const pixelsOf = (page: Page, name: string) =>
@@ -502,7 +537,7 @@ test("timing: three full-size prints in a row", async ({ page }, info) => {
   const hashes = [];
   for (let i = 0; i < 3; i++) {
     const r = await page.evaluate(async (recipe) => {
-      const { file, ...reply } = await (window as any).darkroomCall({ type: "fullSize", recipe });
+      const { file, ...reply } = await (window as any).darkroomCall({ type: "fullSize", recipe, format: "png", note: "" });
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
       return { ...reply, bytes: file.size, hash: digest.join() };
     }, freshRecipe());

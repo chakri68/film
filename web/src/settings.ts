@@ -1,4 +1,4 @@
-import type { Recipe } from "./recipe";
+import { ENGINE, RECIPE_MARK, type Recipe } from "./recipe";
 
 export const signed = (v: number, digits: number) => (Math.abs(v) < 1e-9 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`);
 export const stops = (v: number) => {
@@ -12,6 +12,17 @@ export const LIGHT = [["tungsten", "Tungsten film"], ["as-shot", "Match camera"]
 export const HIGHLIGHTS = [["estimated", "Estimate"], ["measured", "As recorded"]] as const;
 export const DEVELOPMENT = [["pull-one", "Pull 1"], ["normal", "Normal"], ["push-one", "Push 1"]] as const;
 export const DISPLAY = [["display-optimised", "Screen"], ["print-proof", "Paper proof"]] as const;
+export const FORMATS = [["jpeg", "JPEG"], ["tiff", "TIFF"], ["png", "PNG"]] as const;
+export const FORMAT_NOTES = {
+  jpeg: "Small and opens everywhere.",
+  tiff: "16-bit, for more editing. Large.",
+  png: "8-bit, nothing lost to compression.",
+};
+// What a saved picture says about itself. Plain ASCII, as the file formats require.
+export function fileNote(r: Recipe, whole: boolean) {
+  const json = JSON.stringify(r).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `Simulated film print, Darkroom ${ENGINE}, shown as ${named(DISPLAY, r.render.display).toLowerCase()}, sRGB.${whole ? `\n${RECIPE_MARK}${json.length}:${json}` : ""}`;
+}
 const named = (options: readonly (readonly [string, string])[], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 
 const describe = (r: Recipe): [string, string][] => [

@@ -1,4 +1,4 @@
-import type { Recipe } from "./recipe";
+import type { FileFormat, Recipe } from "./recipe";
 
 export type Request =
   | { type: "start" }
@@ -7,9 +7,11 @@ export type Request =
   | { type: "render"; recipe: Recipe; longEdge: number; draft: boolean }
   // What happened at one spot of the print, x and y from 0 to 1.
   | { type: "inspect"; recipe: Recipe; longEdge: number; at: [number, number] }
-  // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a PNG.
+  // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a file with a note inside.
   | { type: "closeUp"; recipe: Recipe; region: [number, number, number, number]; longEdge?: number }
-  | { type: "fullSize"; recipe: Recipe };
+  | { type: "fullSize"; recipe: Recipe; format: FileFormat; note: string }
+  // How long that would take and what it needs, from a sample of its tiles.
+  | { type: "estimate"; recipe: Recipe; format: FileFormat };
 
 export interface Picture {
   width: number;
@@ -63,6 +65,7 @@ export interface Reply {
   render?: RenderInfo;
   spot?: Spot;
   file?: Blob;
+  estimate?: { milliseconds: number; memoryBytes: number; fileBytes?: number };
   cancelled?: boolean;
   heapBytes: number; // the engine and its grain helpers
   milliseconds: number;

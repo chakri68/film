@@ -1,4 +1,5 @@
 import { GrainCrew } from "./crew";
+import { finished } from "./files";
 import type { Reply, Request } from "./protocol";
 import { load, withBytes, withString, type Engine } from "./wasm";
 
@@ -45,7 +46,7 @@ async function open(e: Engine, file: File): Promise<Result> {
 const SAMPLES = 16; // film cells per pixel, converged in docs/phase-2a-report.md
 let cancelBefore = 0;
 const crew = new GrainCrew();
-async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fullSize" }): Promise<Result> {
+async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fullSize" | "estimate" }): Promise<Result> {
   await new Promise((resolve) => setTimeout(resolve)); // lets a cancel that is already waiting in
   if (id < cancelBefore) return { ok: false, cancelled: true };
   const [x, y, w, h] = m.type === "closeUp" ? m.region : [0, 0, 0, 0]; // zeros mean the whole frame
@@ -54,12 +55,18 @@ async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fu
   const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES));
   if (!job.ok) return { ok: false, error: job.error };
   try {
-    const picture = await crew.render(e, recipe, SAMPLES, job, () => id < cancelBefore, (progress) => self.postMessage({ id, progress }));
-    if (!picture) return { ok: false, cancelled: true };
-    if (m.type === "closeUp") return { ok: true, picture };
-    const canvas = new OffscreenCanvas(picture.width, picture.height);
-    canvas.getContext("2d")!.putImageData(new ImageData(picture.pixels, picture.width, picture.height), 0, 0);
-    return { ok: true, file: await canvas.convertToBlob({ type: "image/png" }) };
+    const deep = m.type !== "closeUp" && m.format === "tiff", cancelled = () => id < cancelBefore;
+    if (m.type === "estimate") {
+      const milliseconds = await crew.estimate(e, recipe, SAMPLES, deep, job, cancelled), pixels = job.width * job.height;
+      if (milliseconds === undefined) return { ok: false, cancelled: true };
+      // The engine as it is now, and the finished picture: once as 16-bit values, or once as 8-bit ones and again to compress it.
+      const memoryBytes = e._dk_heap() + crew.heapBytes + pixels * (deep ? 6 : 8);
+      return { ok: true, estimate: { milliseconds, memoryBytes, ...(deep && { fileBytes: pixels * 6 }) } };
+    }
+    const sheet = await crew.render(e, recipe, SAMPLES, deep, job, cancelled, (progress) => self.postMessage({ id, progress }));
+    if (!sheet) return { ok: false, cancelled: true };
+    if (m.type === "closeUp") return { ok: true, picture: { width: sheet.width, height: sheet.height, pixels: new Uint8ClampedArray(sheet.bytes.buffer) } };
+    return { ok: true, file: await finished(sheet, m.format, m.note) };
   } finally {
     if (m.type === "fullSize") e._dk_job_end(); // close-ups keep their light for the next one
   }
@@ -85,6 +92,7 @@ async function run(e: Engine, id: number, m: Request): Promise<Result> {
     }
     case "closeUp":
     case "fullSize":
+    case "estimate":
       return grain(e, id, m);
   }
 }

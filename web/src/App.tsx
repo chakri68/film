@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
+import { recipeIn } from "./files";
 import { Inspector } from "./Inspector";
-import type { Manifest, Picture, Progress, RenderInfo, Spot } from "./protocol";
-import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
-import { DEVELOPMENT, differences, DISPLAY, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
+import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
+import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type FileFormat, type Recipe } from "./recipe";
+import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
 interface Photo {
@@ -36,6 +37,8 @@ function remaining({ done, total, milliseconds }: Progress) {
   const seconds = (milliseconds / done) * (total - done) / 1000;
   return seconds > 90 ? `, about ${Math.round(seconds / 60)} min left` : `, about ${Math.max(5, Math.ceil(seconds / 5) * 5)} s left`;
 }
+const duration = (ms: number) => (ms > 90_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.max(5, Math.ceil(ms / 5000) * 5)} seconds`);
+const megabytes = (bytes: number) => `${Math.round(bytes / 1e7) * 10} MB`;
 const percent = (p: Progress) => `${Math.floor((100 * p.done) / p.total)}%${remaining(p)}`;
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
@@ -58,6 +61,10 @@ export function App() {
   const [inspecting, setInspecting] = useState<[number, number]>(); // the spot, as fractions of the frame
   const [spot, setSpot] = useState<Spot>();
   const [history, setHistory] = useState(UNTOUCHED);
+  const [saving, setSaving] = useState(false); // choosing how to save at full size
+  const [format, setFormat] = useState<FileFormat>("jpeg");
+  const [withRecipe, setWithRecipe] = useState(true);
+  const [estimate, setEstimate] = useState<Reply["estimate"]>();
   const [exporting, setExporting] = useState<Progress>();
   const closeUpCanvas = useRef<HTMLCanvasElement>(null);
   const keptCanvas = useRef<HTMLCanvasElement>(null);
@@ -201,18 +208,34 @@ export function App() {
     };
   }, [closeUp, made, kept]); // info always changes together with made
   useEffect(() => {
-    if (!closeUp && !strip && !inspecting) return;
+    if ((!closeUp && !strip && !inspecting && !saving) || exporting) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp, strip, inspecting]);
+  }, [closeUp, strip, inspecting, saving, exporting]);
   // One way of looking at the print at a time.
-  function view(to: { closeUp?: [number, number]; strip?: boolean; inspecting?: [number, number] }) {
+  function view(to: { closeUp?: [number, number]; strip?: boolean; inspecting?: [number, number]; saving?: boolean }) {
     setCloseUp(to.closeUp);
     setStrip(!!to.strip);
     setInspecting(to.inspecting);
+    setSaving(!!to.saving);
     if (!to.inspecting) setSpot(undefined);
   }
+  // Times real tiles of the print that would be saved.
+  useEffect(() => {
+    setEstimate(undefined);
+    if (!saving || !made) return;
+    let current = true;
+    void call({ type: "estimate", recipe: made, format }).then((r) => {
+      if (!current || r.cancelled) return;
+      if (r.estimate) setEstimate(r.estimate);
+      else setProblem(r.error ?? "The time could not be estimated.");
+    });
+    return () => {
+      current = false;
+      cancelGrain();
+    };
+  }, [saving, made, format]);
   const looking = !!inspecting;
   useEffect(() => {
     if (!looking) return;
@@ -257,6 +280,7 @@ export function App() {
       }
       const changed = Object.entries(saved.resolved?.profiles ?? {}).filter(([name, hash]) => profiles.current[name] !== hash);
       setAwaiting(undefined);
+      window.clearTimeout(settle.current); // a slider let go a moment ago must not print its old settings afterwards
       setRecipe(saved);
       const reasons = [
         ...(changed.length ? [`with different profiles (${changed.map(([n]) => n).join(", ")})`] : []),
@@ -280,10 +304,12 @@ export function App() {
       setProblem(`Could not open ${file.name}. ${r.error}`);
       return;
     }
+    window.clearTimeout(settle.current);
     setHistory(UNTOUCHED);
     setKept(undefined);
     setStrip(false);
     setInspecting(undefined);
+    setSaving(false);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
     if (awaiting && awaiting.source.sha256 === r.sha256) {
       if (await adopt(awaiting)) return;
@@ -300,10 +326,10 @@ export function App() {
   async function openRecipe(file: File) {
     let saved: Recipe;
     try {
-      saved = JSON.parse(await file.text());
+      saved = JSON.parse((await recipeIn(file)) ?? (file.size < 1e6 ? await file.text() : ""));
       if (saved?.schemaVersion !== 1 || typeof saved.source?.sha256 !== "string") throw new Error();
     } catch {
-      return setProblem(`${file.name} is not a darkroom recipe.`);
+      return setProblem(/\.json$/i.test(file.name) ? `${file.name} is not a darkroom recipe.` : `${file.name} has no darkroom recipe in it.`);
     }
     if (photo?.sha256 === saved.source.sha256) {
       if (await adopt(saved)) remember(recipe);
@@ -312,21 +338,28 @@ export function App() {
     setAwaiting(saved);
     setProblem("Now open the photograph this recipe was made from.");
   }
+  // The settings of the print on screen, with what they gave.
+  function resolved(): Recipe {
+    const { negative, print, printPixels } = info!;
+    return { ...recipe, resolved: { profiles: profiles.current, negative, print, printPixels } };
+  }
   function saveRecipe() {
     if (!info || !photo) return;
-    const { negative, print, printPixels } = info;
-    const saved: Recipe = { ...recipe, resolved: { profiles: profiles.current, negative, print, printPixels } };
+    const saved = resolved();
     save(new Blob([JSON.stringify(saved, null, 2)], { type: "application/json" }), `${stem(photo.name)}.recipe.json`);
   }
   const savePrint = () => canvas.current?.toBlob((b) => b && photo && save(b, `${stem(photo.name)}-print.png`), "image/png");
 
   async function saveFullSize() {
-    if (!photo || !made) return;
+    if (!photo || !made || !settled) return;
     setProblem("");
     setExporting({ done: 0, total: 1, milliseconds: 0 });
-    const r = await call({ type: "fullSize", recipe: made }, setExporting);
+    const r = await call({ type: "fullSize", recipe: made, format, note: fileNote(resolved(), withRecipe) }, setExporting);
     setExporting(undefined);
-    if (r.file) save(r.file, `${stem(photo.name)}-print-full.png`);
+    if (r.file) {
+      save(r.file, `${stem(photo.name)}-print-full.${{ jpeg: "jpg", tiff: "tif", png: "png" }[format]}`);
+      setSaving(false);
+    }
     else if (!r.cancelled) setProblem(`The full-size print could not be made. ${r.error}`);
   }
 
@@ -407,7 +440,7 @@ export function App() {
           {problem && <p id="problem" role="alert">{problem}</p>}
           <div className="row">
             <FileButton id="photo" primary disabled={!ready || busy} onFile={openPhoto}>Open photo</FileButton>
-            <FileButton id="recipe" disabled={!ready || busy} accept=".json" onFile={openRecipe}>Open recipe</FileButton>
+            <FileButton id="recipe" disabled={!ready || busy} accept=".json,.jpg,.jpeg,.tif,.tiff,.png" onFile={openRecipe}>Open recipe</FileButton>
           </div>
           <div className="row history">
             <button type="button" id="undo" title="Ctrl+Z" disabled={!can("past")} onClick={() => travel("past", "future")}>Undo</button>
@@ -497,8 +530,24 @@ export function App() {
               <p id="export-status" role="status">Making full-size print, {percent(exporting)}</p>
               <button type="button" id="cancel" onClick={cancelGrain}>Cancel</button>
             </div>
+          ) : saving && photo ? (
+            <section id="saving" aria-label="Save full size">
+              <Choice label="File type" value={format} options={FORMATS} onChange={setFormat} />
+              <p className="note">{FORMAT_NOTES[format]}</p>
+              <label className="check"><input type="checkbox" id="with-recipe" checked={withRecipe} onChange={(e) => setWithRecipe(e.target.checked)} /> Put the recipe in the file</label>
+              <p className="note">{withRecipe ? "Open recipe can then read the settings back from the picture." : "The file will not say how it was made."} Camera details and location are never included.</p>
+              <p id="estimate" role="status">
+                {estimate
+                  ? `${photo.manifest.sizes.oriented.join(" × ")}. Takes about ${duration(estimate.milliseconds)} and ${megabytes(estimate.memoryBytes)} of memory.${estimate.fileBytes ? ` The file will be ${megabytes(estimate.fileBytes)}.` : ""}`
+                  : "Working out how long it takes…"}
+              </p>
+              <div className="row">
+                <button type="button" className="primary" id="save-now" disabled={!settled} onClick={saveFullSize}>Save</button>
+                <button type="button" id="save-not" onClick={() => view({})}>Cancel</button>
+              </div>
+            </section>
           ) : (
-            <button type="button" className="primary wide" id="save-full" disabled={!settled || drawing} onClick={saveFullSize}>Save full size</button>
+            <button type="button" className="primary wide" id="save-full" disabled={!settled || drawing} onClick={() => view({ saving: true })}>Save full size…</button>
           )}
           <div className="row">
             <button type="button" id="save-print" disabled={!settled} onClick={savePrint}>Save small</button>
