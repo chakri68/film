@@ -51,9 +51,11 @@ stock = {
     "base": add(flat(0.07), bump(440, 60, 45, 1.1), bump(540, 30, 35, 0.336)),
     "scatter": {"coreSigmaUm": [4.0, 3.0, 2.5], "haloSigmaUm": [90.0, 60.0, 40.0], "haloShare": [0.035, 0.010, 0.002]},
     "vivid": {"coupling": 0.2},
-    # Fast grains are larger. Pairs run from the fastest to the slowest grains.
+    # Fast grains are larger and give more dye, but draw on a short supply, so grain is strongest in the
+    # shadows, as published curves for colour negative film show. Pairs run from the fastest to the slowest grains.
     "grain": {"hits": 4, "radiusUm": [[1.5, 0.9], [1.4, 0.85], [1.7, 1.05]],
-              "dyePerGrain": [[0.13, 0.045], [0.12, 0.04], [0.22, 0.075]], "logSigma": 0.3, "maxRadiusRatio": 2.0},
+              "dyePerGrain": [[2.923, 0.04871], [2.679, 0.04464], [4.932, 0.08219]], "logSigma": 0.3, "maxRadiusRatio": 2.0,
+              "starvation": [20, 10]},
 }
 paper = {
     "schema": "paper@1", "id": "colour-paper@1", "wavelengths": stock["wavelengths"],
@@ -92,7 +94,7 @@ provenance = {"schema": "provenance@1", "files": {
         A("/base", "density", "Authored base plus orange mask"),
         A("/scatter", "um; share of exposure", "Placeholder until Experiment 2"),
         A("/vivid", "share of the log exposure difference", "Chosen by eye on 18 photographs for the vivid variant. Not a measured interlayer effect", "artistic"),
-        A("/grain", "quanta; um; dye amount x um^2; log-normal sigma", "Authored so grain is visible at full size. Not a measured granularity", "artistic")],
+        A("/grain", "quanta; um; dye amount x um^2; log-normal sigma", "Authored so grain is visible at full size and changes with exposure in the way, not by the amounts, of the published granularity curves of Kodak 5219 (H-1-5219). Not a measured granularity", "artistic")],
     "colour-paper.json": [
         A("/wavelengths", "nm", "Grid set by the specification"),
         A("/sensitivity", "relative, energy, linear", "Authored lobes; peak positions loosely typical of colour paper"),

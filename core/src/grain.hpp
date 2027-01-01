@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+
 #include "profiles.hpp"
 
 namespace darkroom {
@@ -9,6 +11,7 @@ struct GrainClass {
   double logH = 0;     // log10 exposure at which half of them become developable
   double perUm2 = 0;   // grains present, developed or not
   double dye = 0;      // mean dye per developed grain, amount x um^2
+  double starved = 0;  // how far the dye supply falls short once all of them want it, see share()
   double radius = 0;   // mean dye cloud half-width, um, at normal development
   std::map<std::string, float> develops;  // chance that a developable grain develops, by process
 };
@@ -23,6 +26,13 @@ class GrainModel {
     if (t >= kSteps) return table_[kSteps];
     const int i = int(t);
     return table_[i] + (t - i) * (table_[i + 1] - table_[i]);
+  }
+  // Grains of one class draw on the same limited dye supply. The more of them are developable, the less each gets:
+  // together they form (1 - exp(-starved x activation)) / starved instead of activation. So fast, large grains show
+  // in the shadows and even out where there is more light.
+  static double share(double starved, double activation) {
+    const double z = starved * activation;
+    return z < 1e-6 ? 1 : (1 - std::exp(-z)) / z;
   }
   double mean(int layer, double logH, const std::string& process) const;      // dye amount above fog
   double variance(int layer, double logH, const std::string& process) const;  // times area, amount^2 x um^2

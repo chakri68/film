@@ -83,6 +83,35 @@ int main(int argc, char** argv) {
     for (auto& g : layer)
       CHECK(g.develops.at("pull-one") <= g.develops.at("normal") && g.develops.at("normal") <= g.develops.at("push-one") && g.develops.at("push-one") < 1);
 
+  // --- grain is strongest in the shadows and evens out towards the lights, as in published curves of colour negative film
+  auto rough = [&](int c, double stop, const char* process = "normal") { return std::sqrt(m.variance(c, stop * std::log10(2.0), process)); };
+  for (int c = 0; c < 3; ++c) {
+    CHECK(rough(c, -3) > 1.1 * rough(c, 0) && rough(c, -3) > rough(c, -6), "layer %d: %g at -3, %g at 0", c, rough(c, -3), rough(c, 0));
+    CHECK(rough(c, -1) > 1.02 * rough(c, 0) && rough(c, 3) < 0.95 * rough(c, 0), "layer %d: %g %g %g", c, rough(c, -1), rough(c, 0), rough(c, 3));
+  }
+  // --- the decisive comparison: a stop under and pushed, and a stop under and printed lighter, against normal, all
+  // matched at mid grey. They must differ in tone and grain, not only in brightness.
+  {
+    struct Way { double ev; const char* process; double print; };
+    auto tone = [&](const Way& w, double stop) {  // lightness of a grey
+      const double g = std::exp2(stop), y = e.printXYZ(e.develop({g, g, g}, w.ev, w.process), w.print, {0, 0, 0})[1] / e.calibration().paperWhiteXYZ[1];
+      return y > 0.008856 ? 116 * std::cbrt(y) - 16 : 903.3 * y;
+    };
+    auto matched = [&](double ev, const char* process) {
+      double lo = -3, hi = 3;
+      for (int i = 0; i < 40; ++i) (tone({ev, process, (lo + hi) / 2}, 0) > tone({0, "normal", 0}, 0) ? lo : hi) = (lo + hi) / 2;
+      return Way{ev, process, lo};
+    };
+    const Way normal{0, "normal", 0}, push = matched(-1, "push-one"), print = matched(-1, "normal");
+    auto slope = [&](const Way& w) { return tone(w, 0.5) - tone(w, -0.5); };
+    auto grain = [&](const Way& w) { return rough(1, w.ev, w.process) * slope(w) / (rough(1, w.ev + 0.5, w.process) > 0 ? e.develop({1, 1, 1}, w.ev + 0.5, w.process)[1] - e.develop({1, 1, 1}, w.ev - 0.5, w.process)[1] : 1); };
+    std::printf("matched at mid grey, normal / pushed / printed lighter: contrast %.1f %.1f %.1f, black at -5 stops %.1f %.1f %.1f, grain %.2f %.2f %.2f\n", slope(normal), slope(push), slope(print),
+                tone(normal, -5), tone(push, -5), tone(print, -5), grain(normal), grain(push), grain(print));
+    CHECK(slope(push) > 1.1 * slope(normal) && tone(push, -3) < tone(normal, -3) - 2 && tone(push, 2) > tone(normal, 2) + 2);
+    CHECK(std::abs(slope(print) / slope(normal) - 1) < 0.02 && tone(print, -5) > tone(normal, -5) + 2);
+    CHECK(grain(push) > grain(print) && grain(print) > 1.02 * grain(normal));
+  }
+
   auto begun = std::chrono::steady_clock::now();
   auto lap = [&](const char* what) {
     const auto now = std::chrono::steady_clock::now();

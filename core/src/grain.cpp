@@ -96,8 +96,17 @@ GrainModel::GrainModel(const Profiles& p) {
   for (double x = -3.4; x < 3.65; x += 0.05) xs.push_back(x);
   std::vector<Amounts> basis(xs.size());
   double gram[kClasses][kClasses]{};
+  auto between = [&](int c, const std::array<double, 2>& v) {  // from the fastest class to the slowest
+    const double t = std::clamp((kClassFirst + c * kClassStep - p.usableLogH[0]) / (p.usableLogH[1] - p.usableLogH[0]), 0.0, 1.0);
+    return v[0] * std::pow(v[1] / v[0], t);
+  };
+  std::array<double, kClasses> starved;
+  for (int c = 0; c < kClasses; ++c) starved[c] = between(c, p.grain.starvation);
   for (size_t i = 0; i < xs.size(); ++i)
-    for (int c = 0; c < kClasses; ++c) basis[i][c] = activation(float(xs[i] - kClassFirst - c * kClassStep));
+    for (int c = 0; c < kClasses; ++c) {  // dye of a class as a part of its most
+      const double a = activation(float(xs[i] - kClassFirst - c * kClassStep));
+      basis[i][c] = a * share(starved[c], a) / share(starved[c], 1);
+    }
   for (int a = 0; a < kClasses; ++a)
     for (int b = 0; b < kClasses; ++b)
       for (auto& row : basis) gram[a][b] += row[a] * row[b];
@@ -129,11 +138,10 @@ GrainModel::GrainModel(const Profiles& p) {
       if (present < 1e-9) continue;
       GrainClass g;
       g.logH = kClassFirst + c * kClassStep;
-      const double t = std::clamp((g.logH - p.usableLogH[0]) / (p.usableLogH[1] - p.usableLogH[0]), 0.0, 1.0);
-      auto between = [&](const std::array<double, 2>& v) { return v[0] * std::pow(v[1] / v[0], t); };
-      g.dye = between(p.grain.dyePerGrain[layer]);
-      g.radius = between(p.grain.radiusUm[layer]);
-      g.perUm2 = present / g.dye;
+      g.dye = between(c, p.grain.dyePerGrain[layer]);
+      g.radius = between(c, p.grain.radiusUm[layer]);
+      g.starved = starved[c];
+      g.perUm2 = present / (g.dye * share(g.starved, 1));
       for (size_t i = 0; i < order.size(); ++i) {
         g.develops[order[i]] = float(amount[i][c] / present);
         maxRadius_ = std::max(maxRadius_, g.radius * p.presets.at(order[i]).cloudScale * radiusFactor[63]);
@@ -144,19 +152,25 @@ GrainModel::GrainModel(const Profiles& p) {
 }
 double GrainModel::mean(int layer, double logH, const std::string& process) const {
   double s = 0;
-  for (auto& g : layers[layer]) s += g.perUm2 * g.dye * g.develops.at(process) * activation(float(logH - g.logH));
+  for (auto& g : layers[layer]) {
+    const double a = activation(float(logH - g.logH));
+    s += g.perUm2 * g.dye * g.develops.at(process) * a * share(g.starved, a);
+  }
   return s;
 }
 double GrainModel::variance(int layer, double logH, const std::string& process) const {
   double s = 0;
-  for (auto& g : layers[layer]) s += g.perUm2 * g.dye * g.dye * dyeSquare_ * g.develops.at(process) * activation(float(logH - g.logH));
+  for (auto& g : layers[layer]) {
+    const double a = activation(float(logH - g.logH)), each = g.dye * share(g.starved, a);
+    s += g.perUm2 * each * each * dyeSquare_ * g.develops.at(process) * a;
+  }
   return s;
 }
 
 double GrainModel::cloudSigma(int layer, const std::string& process) const {
   double s = 0, total = 0;
   for (auto& g : layers[layer]) {
-    const double weight = g.perUm2 * g.dye * g.dye * g.develops.at(process);
+    const double each = g.dye * share(g.starved, 1), weight = g.perUm2 * each * each * g.develops.at(process);
     s += weight * g.radius * g.radius / 3, total += weight;
   }
   return total > 0 ? std::sqrt(s / total) : 0;
@@ -233,12 +247,19 @@ void depositGrains(const GrainModel& m, const std::string& process, double cloud
   struct Kind {
     float logH, meanWait, develops, dye, radius;
     uint64_t salt;
+    std::array<float, 66> share;  // by activation, in 64 steps
   };
   std::vector<Kind> kinds;
   for (auto& g : m.layers[layer])
     if (g.develops.at(process) > 0)
       kinds.push_back({float(g.logH), float(1 / (g.perUm2 * kGrainCellUm * kGrainCellUm)), g.develops.at(process),
-                       float(g.dye / (out.cell * out.cell)), float(g.radius * cloudScale), uint64_t(std::lround(g.logH * 1000) + 100000)});
+                       float(g.dye / (out.cell * out.cell)), float(g.radius * cloudScale), uint64_t(std::lround(g.logH * 1000) + 100000), {}});
+  for (size_t i = 0, k = 0; i < m.layers[layer].size(); ++i) {
+    const GrainClass& g = m.layers[layer][i];
+    if (!(g.develops.at(process) > 0)) continue;
+    for (int j = 0; j < 66; ++j) kinds[k].share[j] = float(GrainModel::share(g.starved, std::min(j, 64) / 64.0));
+    ++k;
+  }
   const float invCell = float(1 / out.cell), offsetX = float(out.x0), offsetY = float(out.y0);
   std::array<float, 64> inverseFactor;
   for (int i = 0; i < 64; ++i) inverseFactor[i] = 1 / m.radiusFactor[i];
@@ -305,9 +326,16 @@ void depositGrains(const GrainModel& m, const std::string& process, double cloud
           for (int i = 0; i < kept; ++i) {
             const uint64_t b = batch[i].place;
             const float x = cornerX + float(int(b & 0xffff)) * float(kGrainCellUm / 65536), y = cornerY + float(int(b >> 16 & 0xffff)) * float(kGrainCellUm / 65536);
-            if (batch[i].threshold >= certain && batch[i].threshold >= m.activation(light.at(x, y) - k.logH)) continue;
+            float each = k.share[64];
+            if (certain < 0.998f) {  // above that every share is the last one
+              const float active = m.activation(light.at(x, y) - k.logH);
+              if (batch[i].threshold >= active) continue;
+              const float at = active * 64;
+              const int step = int(at);
+              each = k.share[step] + (at - step) * (k.share[step + 1] - k.share[step]);
+            } else if (batch[i].threshold >= certain && batch[i].threshold >= m.activation(light.at(x, y) - k.logH)) continue;
             const int size = int(b >> 58);
-            const float radius = k.radius * m.radiusFactor[size], dye = k.dye * m.dyeFactor[size];
+            const float radius = k.radius * m.radiusFactor[size], dye = k.dye * m.dyeFactor[size] * each;
             if (seen) seen->push_back({x, y, radius, float(dye * out.cell * out.cell), mix(name, batch[i].n)});
             deposit((x - offsetX) * invCell, (y - offsetY) * invCell, radius * invCell, inverseFactor[size] * inverseRadius, dye);
           }

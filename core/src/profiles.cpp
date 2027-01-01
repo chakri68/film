@@ -77,7 +77,9 @@ Profiles build(const Files& f) {
     const Json& grain = at(kStock, "grain");
     p.grain = {grain.at("hits").get<int>(), grain.at("radiusUm").get<decltype(p.grain.radiusUm)>(),
                grain.at("dyePerGrain").get<decltype(p.grain.dyePerGrain)>(), grain.at("logSigma").get<double>(),
-               grain.at("maxRadiusRatio").get<double>()};
+               grain.at("maxRadiusRatio").get<double>(), grain.at("starvation").get<std::array<double, 2>>()};
+    for (double v : p.grain.starvation)
+      if (!(v > 0 && v <= 20)) throw std::runtime_error("starvation must be above 0 and at most 20");
     if (p.grain.hits < 1 || p.grain.hits > 20) throw std::runtime_error("hits must be between 1 and 20");
     if (!(p.grain.logSigma >= 0 && p.grain.logSigma <= 1 && p.grain.maxRadiusRatio >= 1 && p.grain.maxRadiusRatio <= 5))
       throw std::runtime_error("grain size spread is out of range");

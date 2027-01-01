@@ -79,7 +79,7 @@
     "class": "artistic",
     "units": "quanta; um; dye amount x um^2; log-normal sigma",
     "uncertainty": "not quantified",
-    "source": "Authored so grain is visible at full size. Not a measured granularity",
+    "source": "Authored so grain is visible at full size and changes with exposure in the way, not by the amounts, of the published granularity curves of Kodak 5219 (H-1-5219). Not a measured granularity",
     "rights": "original to this project"
    }
   ],

@@ -40,6 +40,7 @@ struct GrainProfile {
   int hits = 4;  // absorbed quanta needed to make a grain developable
   std::array<std::array<double, 2>, 3> radiusUm{}, dyePerGrain{};
   double logSigma = 0, maxRadiusRatio = 1;
+  std::array<double, 2> starvation{1e-9, 1e-9};  // how far the dye supply falls short, see GrainModel::share()
 };
 struct Calibration {
   double exposureLog10 = 0;
