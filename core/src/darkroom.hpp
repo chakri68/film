@@ -76,6 +76,12 @@ class Darkroom {
   Json lightTable(const Json& recipe, int longEdge);
   const std::vector<uint8_t>& tablePixels() const { return tablePixels_; }  // RGBA
 
+  // Where detail is missing, one value for each preview pixel in markPixels(). What the camera lost comes first, as no
+  // setting brings it back. Without grain, and apart from the print on screen. Returns {width, height, shares}.
+  enum Mark : uint8_t { kNone, kCameraClipped, kPrintWhite, kPrintBlack };
+  Json marks(const Json& recipe, int longEdge);
+  const std::vector<uint8_t>& markPixels() const { return marks_; }
+
   // What happened at one spot of the print, x and y from 0 to 1, averaged over 5 x 5 preview pixels and
   // without grain: {light, film, paper, print, clipped, curves}. Exposures are in stops from mid grey.
   // Uses the exact spectral print model rather than the sampled one, and leaves the print on screen alone.
@@ -149,6 +155,9 @@ class Darkroom {
   bool previewGrain_ = true;
   std::string tableProcess_;
   PrintTransform table_;
+  std::string markKey_;
+  PrintTransform markTransform_;
+  std::vector<uint8_t> marks_;
   std::vector<uint8_t> tablePixels_;
   PrintTransform transform_, fineTransform_;  // for previews and for reference jobs
 };

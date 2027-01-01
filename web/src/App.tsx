@@ -4,9 +4,10 @@ import { recipeIn } from "./files";
 import { Brackets } from "./Brackets";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
+import { MarkLayer, MarkLegend } from "./Marks";
 import { meter, type Reading } from "./meter";
 import { follow, lock, Negatives, type Negative } from "./Negatives";
-import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
+import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
@@ -80,6 +81,8 @@ export function App() {
   const [spot, setSpot] = useState<Spot>();
   const [metering, setMetering] = useState<[number, number]>(); // where the keyboard would meter
   const [reading, setReading] = useState<Reading>();
+  const [marking, setMarking] = useState(false); // show where detail is missing
+  const [marks, setMarks] = useState<Marks & { recipe: Recipe }>();
   const latest = useRef(recipe);
   latest.current = recipe;
   const [history, setHistory] = useState(UNTOUCHED);
@@ -311,6 +314,18 @@ export function App() {
       current = false;
     };
   }, [inspecting, made]);
+  useEffect(() => {
+    if (!marking || !made) return;
+    let current = true;
+    void call({ type: "marks", recipe: made, longEdge: LONG_EDGE }).then((r) => {
+      if (!current) return;
+      if (r.marks) setMarks({ ...r.marks, recipe: made });
+      else setProblem(r.error ?? "Missing detail could not be marked.");
+    });
+    return () => {
+      current = false;
+    };
+  }, [marking, made]);
   function point(e: PointerEvent<HTMLCanvasElement>) {
     const box = e.currentTarget.getBoundingClientRect();
     const within = (v: number) => Math.min(1, Math.max(0, v));
@@ -509,6 +524,7 @@ export function App() {
                 onPointerMove={(e) => inspecting && e.currentTarget.hasPointerCapture(e.pointerId) && point(e)}
                 onKeyDown={nudge}
               />
+              {marking && marks && settled && marks.recipe === made && <MarkLayer marks={marks} />}
               {(inspecting ?? metering) && <span className="marker" style={{ left: `${(inspecting ?? metering)![0] * 100}%`, top: `${(inspecting ?? metering)![1] * 100}%` }} />}
             </div>
             {closeUp && <canvas ref={closeUpCanvas} className="actual" aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />}
@@ -574,6 +590,8 @@ export function App() {
               {metering ? "Stop metering" : "Meter from a grey spot"}
             </button>
             <p className="note" id="meter-note" role="status">{reading && (reading.ev === undefined ? metering : reading.ev === recipe.exposureEV) ? reading.note : ""}</p>
+            <label className="check"><input type="checkbox" id="marking" checked={marking} onChange={(e) => setMarking(e.target.checked)} /> Mark missing detail</label>
+            {marking && marks && photo && <MarkLegend marks={marks} />}
           </section>
           <section>
             <h2>Develop</h2>

@@ -408,6 +408,60 @@ Json drawn(const Curves& curves, const Vec3& zero, const Vec3& fog) {  // points
 }
 }  // namespace
 
+Json Darkroom::marks(const Json& recipe, int longEdge) {
+  // Within about 1% of paper white or of the deepest black, as shown on screen, nothing can be told apart.
+  constexpr float kWhite = 252 / 255.f, kBlack = 3 / 255.f;
+  constexpr double kClippedShare = 0.25;  // of the camera's pixels behind one preview pixel, so small lamps still count
+  const Recipe r = parseRecipe(recipe);
+  if (!scene_.width) throw std::runtime_error("Open a photograph first.");
+  if (longEdge < 16) throw std::runtime_error("The print size is too small.");
+  Light& stage = previews_[longEdge > kMovingEdge].light;
+  prepareLight(r, longEdge, stage);
+  const int w = stage.width, h = stage.height;
+  // Judged by the screen view, which spreads the paper's range from black to white, whichever view is chosen.
+  if (const std::string key = Json({r.printEV, r.cmy, r.process}).dump(); key != markKey_) {
+    markTransform_ = engine_.printTransform(r.printEV, r.cmy, Display::Optimised, r.process);
+    markKey_ = key;
+  }
+  const Preset& preset = engine_.profiles().presets.at(r.process);
+  constexpr int kSteps = 2048;
+  std::array<std::vector<float>, 3> dye;
+  float lo[3], scale[3];
+  for (int c = 0; c < 3; ++c) {
+    const Curve& curve = preset.curves[c];
+    lo[c] = float(curve.start()), scale[c] = float(kSteps / (curve.end() - curve.start()));
+    for (int i = 0; i <= kSteps; ++i) dye[c].push_back(float(preset.fogDye[c] + curve(curve.start() + (curve.end() - curve.start()) * i / kSteps)));
+  }
+  const float gain = float(std::exp2(r.exposureEV));
+  std::array<size_t, 4> count{};
+  marks_.assign(size_t(w) * h, kNone);
+  for (int y = 0; y < h; ++y) {
+    const int sy0 = int(int64_t(y) * scene_.height / h), sy1 = std::max(sy0 + 1, int(int64_t(y + 1) * scene_.height / h));
+    for (int x = 0; x < w; ++x) {
+      const int sx0 = int(int64_t(x) * scene_.width / w), sx1 = std::max(sx0 + 1, int(int64_t(x + 1) * scene_.width / w));
+      int lost = 0;
+      for (int j = sy0; j < sy1; ++j)
+        for (int i = sx0; i < sx1; ++i) lost += scene_.clip[size_t(j) * scene_.width + i] != 0;
+      const size_t at = size_t(y) * w + x;
+      if (lost >= kClippedShare * (sx1 - sx0) * (sy1 - sy0)) {
+        marks_[at] = kCameraClipped;
+      } else {
+        float d[3], rgb[3];
+        for (int c = 0; c < 3; ++c) {
+          const float t = (std::log10(std::max(stage.layers[3 * at + c] * gain, 1e-6f)) - lo[c]) * scale[c];
+          d[c] = dye[c][int(std::clamp(t, 0.f, float(kSteps)) + 0.5f)];
+        }
+        markTransform_.apply(d, rgb);
+        if (std::min({rgb[0], rgb[1], rgb[2]}) >= kWhite) marks_[at] = kPrintWhite;
+        else if (std::max({rgb[0], rgb[1], rgb[2]}) <= kBlack) marks_[at] = kPrintBlack;
+      }
+      ++count[marks_[at]];
+    }
+  }
+  const double n = double(w) * h;
+  return {{"width", w}, {"height", h}, {"shares", {{"camera", count[kCameraClipped] / n}, {"white", count[kPrintWhite] / n}, {"black", count[kPrintBlack] / n}}}};
+}
+
 Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
   const Recipe r = parseRecipe(recipe);
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");

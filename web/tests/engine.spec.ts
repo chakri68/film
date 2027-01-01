@@ -575,6 +575,52 @@ test("one drag is one step, however long it pauses", async ({ page }) => {
   await expect(page.locator("#undo")).toBeDisabled();
 });
 
+test("missing detail is marked over the print, and what the camera lost stays lost", async ({ page }, info) => {
+  await open(page, campfire);
+  const plain = await pixelsOf(page, "Current print");
+  const marks = async (recipe: Recipe) => (await call(page, { type: "marks", recipe, longEdge: 1024 })).marks.shares;
+  const layer = page.locator("canvas.marks"), legend = page.locator("#marks-legend");
+  await page.getByLabel("Mark missing detail").check();
+  await expect(layer).toBeVisible();
+  await expect(legend).toContainText("too bright for the camera");
+  const start = await savedRecipe(page), before = await marks(start);
+  const file = info.outputPath("recipe.json");
+  writeFileSync(file, JSON.stringify(start));
+  const native = run("marks", profiles, campfire, file, "1024").shares;
+  for (const kind of ["camera", "white", "black"]) expect(Math.abs(native[kind] - before[kind])).toBeLessThan(1e-4);
+
+  await slide(page, "exposure", 9); // three stops more light on the film
+  const bright = await marks(await savedRecipe(page));
+  expect(bright.camera).toBe(before.camera);
+  expect(bright.white).toBeGreaterThan(10 * before.white); // about 1%, as the film holds light well
+  await expect(legend).toContainText("pure white in this print");
+  // The layer shows exactly those pixels, above the whole print.
+  const blue = () => layer.evaluate((c: HTMLCanvasElement) => {
+    const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) n += Number(data[i] === 57 && data[i + 1] === 135 && data[i + 3] === 255);
+    return n / (data.length / 4);
+  });
+  await expect.poll(blue).toBeCloseTo(bright.white, 6);
+  const print = (await page.getByRole("img", { name: "Current print" }).boundingBox())!, over = (await layer.boundingBox())!;
+  for (const side of ["x", "y", "width", "height"] as const) expect(Math.abs(print[side] - over[side])).toBeLessThan(1);
+  await slide(page, "print-exposure", 9); // printing darker brings some of it back
+  const darker = await marks(await savedRecipe(page));
+  expect(darker.camera).toBe(before.camera);
+  expect(darker.white).toBeLessThan(bright.white / 2);
+
+  await page.click("#undo");
+  await page.click("#undo");
+  await savedRecipe(page);
+  await expect.poll(() => pixelsOf(page, "Current print")).toBe(plain); // drawn over the print, not into it
+  await page.getByRole("img", { name: "Current print" }).click(); // and a click goes through to the print
+  await expect(page.getByLabel("Close-up with grain")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Mark missing detail").uncheck();
+  await expect(layer).toHaveCount(0);
+  await expect(legend).toHaveCount(0);
+});
+
 test("a locked negative stays as it was while others are tried", async ({ page }) => {
   await open(page, campfire);
   const locked = page.getByRole("list", { name: "Locked negatives" }).getByRole("button");

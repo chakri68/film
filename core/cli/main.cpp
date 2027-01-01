@@ -70,6 +70,18 @@ int main(int argc, char** argv) try {
     std::cout << r.dump() << "\n";
     return 0;
   }
+  if (cmd == "marks" && argc > 5) {  // where detail is missing, as shares of the frame
+    Darkroom d(load(argv[2]));
+    openInto(d, argv[3]);
+    std::ifstream rin(argv[4]);
+    const Json recipe = Json::parse(rin);
+    d.marks(recipe, std::stoi(argv[5]));
+    const auto start = std::chrono::steady_clock::now();
+    Json r = d.marks(recipe, std::stoi(argv[5]));
+    r["milliseconds"] = 1000 * std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::cout << r.dump() << "\n";
+    return 0;
+  }
   if (cmd == "reference" && argc > 6) {  // simulated grain; the whole frame unless X Y W H are given
     Darkroom d(load(argv[2]));
     openInto(d, argv[3]);

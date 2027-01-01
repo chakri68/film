@@ -7,6 +7,8 @@ export type Request =
   | { type: "render"; recipe: Recipe; longEdge: number; draft: boolean }
   // The negative by itself on a light table. The print settings play no part.
   | { type: "lightTable"; recipe: Recipe; longEdge: number }
+  // Where detail is missing from the print.
+  | { type: "marks"; recipe: Recipe; longEdge: number }
   // What happened at one spot of the print, x and y from 0 to 1.
   | { type: "inspect"; recipe: Recipe; longEdge: number; at: [number, number] }
   // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a file with a note inside.
@@ -19,6 +21,12 @@ export interface Picture {
   width: number;
   height: number;
   pixels: Uint8ClampedArray<ArrayBuffer>;
+}
+export interface Marks {
+  width: number;
+  height: number;
+  kinds: Uint8Array; // for each pixel: 0 none, 1 lost by the camera, 2 white in the print, 3 black in the print
+  shares: { camera: number; white: number; black: number }; // of the frame
 }
 export interface Manifest {
   approximate?: boolean;
@@ -69,6 +77,7 @@ export interface Reply {
   picture?: Picture;
   render?: RenderInfo;
   bareFilm?: [number, number, number]; // colour of film without a picture on the light table, 0 to 1
+  marks?: Marks;
   spot?: Spot;
   file?: Blob;
   estimate?: { milliseconds: number; memoryBytes: number; fileBytes?: number };

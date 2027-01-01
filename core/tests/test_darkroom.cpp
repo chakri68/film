@@ -533,6 +533,49 @@ int main(int argc, char** argv) {
     try { empty.lightTable(r, 96); } catch (const std::runtime_error&) { refused = true; }
     CHECK(refused);
   }
+  // --- marks where detail is missing
+  {
+    constexpr int W = 128, H = 64;  // a grey ramp, with a part the camera lost at the bright end
+    std::vector<uint8_t> ramp(W * H * 4, 255);
+    for (int i = 0; i < W * H; ++i)
+      for (int c = 0; c < 3; ++c) ramp[4 * i + c] = uint8_t(i % W >= 120 ? 255 : (i % W) * 2);
+    Darkroom m(e), untouched(e);
+    m.openPicture(ramp.data(), W, H), untouched.openPicture(ramp.data(), W, H);
+    auto with = [&](double film, double print) {
+      Json r = recipe();
+      r["source"]["balance"] = "as-shot", r["exposureEV"] = film, r["print"]["exposureEV"] = print;
+      return r;
+    };
+    auto shares = [&](double film, double print) { return m.marks(with(film, print), W)["shares"]; };
+    const Json shown = m.render(with(0, 0), W);
+    const std::vector<uint8_t> printed = m.pixels();
+    for (double film : {-3.0, 0.0, 3.0})
+      for (double print : {-2.0, 0.0, 2.0}) CHECK(std::abs(shares(film, print)["camera"].get<double>() - 8.0 / W) < 1e-9, "settings changed what the camera lost");
+    double white = 1, black = -1;
+    for (double print = -3; print <= 3; print += 0.5) {
+      const Json s = shares(2, print);
+      CHECK(s["white"] <= white && s["black"] >= black, "at %g: %s", print, s.dump().c_str());
+      white = s["white"], black = s["black"];
+    }
+    CHECK(shares(3, -2)["white"] > 0.2 && shares(3, 2)["white"] < 0.05, "%s %s", shares(3, -2).dump().c_str(), shares(3, 2).dump().c_str());
+    CHECK(shares(-3, 2)["black"] > 0.1 && shares(1, -1)["black"] < 0.05, "%s %s", shares(-3, 2).dump().c_str(), shares(1, -1).dump().c_str());
+    // The marks agree with the print itself, and leave it alone.
+    for (auto [film, print] : {std::pair{3.0, -1.0}, {-3.0, 1.5}}) {
+      untouched.setPreviewGrain(false);
+      untouched.render(with(film, print), W);
+      m.marks(with(film, print), W);
+      for (int x = 0; x < 119; ++x) {
+        const uint8_t* p = &untouched.pixels()[4 * (32 * W + x)];
+        const int mark = m.markPixels()[32 * W + x], low = std::min({p[0], p[1], p[2]}), high = std::max({p[0], p[1], p[2]});
+        CHECK(mark != Darkroom::kPrintWhite || low >= 251, "%d marked white", low);
+        CHECK(mark != Darkroom::kPrintBlack || high <= 4, "%d marked black", high);
+        CHECK(mark || (low < 254 && high > 1), "%d to %d not marked", low, high);
+      }
+    }
+    CHECK(m.pixels() == printed && m.render(with(0, 0), W)["printPixels"] == shown["printPixels"]);
+    Darkroom empty(e);
+    CHECK(failure([&] { empty.marks(recipe(), W); }).find("Open a photograph") != std::string::npos);
+  }
   // --- the vivid variant: greys as before, colours stronger, the same negative for no other reason
   {
     auto patch = [&](std::array<int, 3> rgb, const char* stock, double ev) {
