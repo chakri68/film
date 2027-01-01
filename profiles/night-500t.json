@@ -1956,6 +1956,9 @@
    0.002
   ]
  },
+ "vivid": {
+  "coupling": 0.2
+ },
  "grain": {
   "hits": 4,
   "radiusUm": [

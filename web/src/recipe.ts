@@ -2,9 +2,9 @@ export interface Recipe {
   schemaVersion: 1;
   engineVersion: string;
   source: { sha256: string; balance: "tungsten" | "as-shot" };
-  reconstruction: { highlights: "estimated" | "measured"; maxExtensionEV: number };
+  reconstruction: { highlights: "estimated" | "measured"; maxExtensionEV: number; noise?: "estimated" | "measured" }; // none in older recipes, as measured
   fit: "contain";
-  stock: "night-500t@1";
+  stock: "night-500t@1" | "night-500t-vivid@1";
   exposureEV: number;
   process: "pull-one" | "normal" | "push-one";
   seed: number; // which piece of film
@@ -20,7 +20,7 @@ export interface Recipe {
   // What this recipe produced when it was saved.
   resolved?: { profiles: Record<string, string>; negative: string; print: string; printPixels: string };
 }
-export const ENGINE = "0.5.2"; // raise whenever the same recipe would print differently
+export const ENGINE = "0.6.0"; // raise whenever the same recipe would print differently
 // Saved pictures carry their recipe after this mark, as its length, a colon and the JSON.
 export const RECIPE_MARK = "darkroom-recipe:";
 export type FileFormat = "jpeg" | "tiff" | "png";
@@ -33,7 +33,7 @@ export const freshRecipe = (sha256 = "", approximate = false): Recipe => ({
   schemaVersion: 1,
   engineVersion: ENGINE,
   source: { sha256, balance: approximate ? "as-shot" : "tungsten" },
-  reconstruction: { highlights: "estimated", maxExtensionEV: 3 },
+  reconstruction: { highlights: "estimated", maxExtensionEV: 3, noise: "estimated" },
   fit: "contain",
   stock: "night-500t@1",
   exposureEV: 0,

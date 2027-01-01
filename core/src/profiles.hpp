@@ -53,6 +53,7 @@ struct Profiles {
   double balanceKelvin = 3200;
   std::array<double, 2> usableLogH{};
   Vec3 coreSigmaUm{}, haloSigmaUm{}, haloShare{};
+  double vividCoupling = 0;  // how far a layer exposed more than the others holds them back, in the vivid variant
   GrainProfile grain;
   double lensSigmaUm = 0;
   std::map<std::string, Preset> presets;

@@ -67,6 +67,14 @@
     "rights": "original to this project"
    },
    {
+    "path": "/vivid",
+    "class": "artistic",
+    "units": "share of the log exposure difference",
+    "uncertainty": "not quantified",
+    "source": "Chosen by eye on 18 photographs for the vivid variant. Not a measured interlayer effect",
+    "rights": "original to this project"
+   },
+   {
     "path": "/grain",
     "class": "artistic",
     "units": "quanta; um; dye amount x um^2; log-normal sigma",

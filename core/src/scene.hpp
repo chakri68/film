@@ -20,6 +20,12 @@ struct GainMap {
   // Makes the gain of the least brightened tenth none, so that the exposure of plain places stays, even under a large bright sky.
   void balance();
 };
+// How much a sensor's readings vary by chance: variance = perLight x value + floor, before lens shading was corrected.
+struct Noise {
+  bool known = false;
+  Vec perLight{}, floor{};
+  GainMap shading;  // the correction applied since, in stops; empty for none
+};
 // Upright scene-linear camera RGB. 1.0 in the brightest neutral channel is sensor white.
 struct Scene {
   int width = 0, height = 0;
@@ -30,6 +36,7 @@ struct Scene {
   double baselineEV = 0;
   bool finished = false;       // from a finished picture, whose brightest values are only roughly right
   GainMap gain;                // already applied to rgb; empty for most pictures
+  Noise noise;
   double umPerPixel() const;   // on a 36 x 24 mm gate, contain fit
 };
 // Approximate scene from a finished 8-bit sRGB picture (RGBA). The tone curve, colour changes and
@@ -44,6 +51,10 @@ enum class Site : uint8_t { R, G, B };
 // The mosaic is used as working space and is not usable afterwards.
 void demosaic(std::vector<float>& mosaic, const std::vector<uint8_t>& clipped, const std::array<Site, 4>& cfa, const Vec& neutral,
               int width, int height, std::vector<float>& rgb, std::vector<uint8_t>& clip);
+
+// The picture with sensor noise reduced, as `rgb`. Each pixel moves towards the average around it by as much as noise
+// alone explains the variation there, so edges and texture stay. Averages are kept, and clipped samples are left alone.
+std::vector<float> reduceNoise(const Scene& s);
 
 // Estimated light for one clipped pixel, replacing the recorded camera RGB.
 struct Extension {

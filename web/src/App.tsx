@@ -4,7 +4,7 @@ import { recipeIn } from "./files";
 import { Inspector } from "./Inspector";
 import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
-import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
+import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
 interface Photo {
@@ -499,22 +499,16 @@ export function App() {
             <h2>Film</h2>
             <p className="note">Night 500T, balanced for tungsten light. An original synthetic stock.</p>
             <Choice
+              label="Colour" value={recipe.stock}
+              options={STOCK}
+              onChange={(stock) => change({ ...recipe, stock })}
+            />
+            <p className="note">{recipe.stock === "night-500t@1" ? "Gentle colours, kind to skin." : "Stronger reds, blues and neon. Lamplit skin turns more orange."}</p>
+            <Choice
               label="Light" value={recipe.source.balance}
               options={LIGHT}
               onChange={(balance) => change({ ...recipe, source: { ...recipe.source, balance } })}
             />
-            <Choice
-              label="Clipped highlights" value={recipe.reconstruction.highlights}
-              options={HIGHLIGHTS}
-              onChange={(highlights) => change({ ...recipe, reconstruction: { ...recipe.reconstruction, highlights } })}
-            />
-            {photo && (
-              <p className="note">
-                {clipped > 0
-                  ? `${(clipped * 100).toFixed(clipped < 0.001 ? 2 : 1)}% of the frame is clipped.${recipe.reconstruction.highlights === "estimated" ? " Its brightness is a guess, not a measurement." : " Glow around it will be too weak."}`
-                  : "Nothing is clipped."}
-              </p>
-            )}
           </section>
           <section>
             <h2>Expose</h2>
@@ -548,6 +542,28 @@ export function App() {
               options={DISPLAY}
               onChange={(display) => change({ ...recipe, render: { ...recipe.render, display } })}
             />
+          </section>
+          <section>
+            <h2>Camera file</h2>
+            <Choice
+              label="Clipped highlights" value={recipe.reconstruction.highlights}
+              options={HIGHLIGHTS}
+              onChange={(highlights) => change({ ...recipe, reconstruction: { ...recipe.reconstruction, highlights } })}
+            />
+            {photo && (
+              <p className="note">
+                {clipped > 0
+                  ? `${(clipped * 100).toFixed(clipped < 0.001 ? 2 : 1)}% of the frame is clipped.${recipe.reconstruction.highlights === "estimated" ? " Its brightness is a guess, not a measurement." : " Glow around it will be too weak."}`
+                  : "Nothing is clipped."}
+              </p>
+            )}
+            {photo?.manifest.noise?.known && (
+              <Choice
+                label="Camera noise" value={recipe.reconstruction.noise ?? "measured"}
+                options={NOISE}
+                onChange={(noise) => change({ ...recipe, reconstruction: { ...recipe.reconstruction, noise } })}
+              />
+            )}
           </section>
         </fieldset>
         <footer>

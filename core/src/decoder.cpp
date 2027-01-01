@@ -84,6 +84,37 @@ GainMap readGainMap(const uint8_t* d, size_t n) {
   return g;
 }
 
+// NoiseProfile of a DNG, from any directory: LibRaw does not read it. One pair for all channels or one each.
+Noise noiseOf(const uint8_t* d, size_t n) {
+  Noise out;
+  if (n < 8 || (d[0] != 'I' && d[0] != 'M')) return out;
+  const bool little = d[0] == 'I';
+  auto number = [&](size_t at, int bytes) {
+    uint64_t v = 0;
+    for (int i = 0; i < bytes && at + bytes <= n; ++i) v |= uint64_t(d[at + i]) << 8 * (little ? i : bytes - 1 - i);
+    return v;
+  };
+  std::vector<size_t> todo{size_t(number(4, 4))};
+  for (size_t k = 0; k < todo.size() && k < 16; ++k)
+    for (size_t i = 0, count = number(todo[k], 2); i < count; ++i) {
+      const size_t at = todo[k] + 2 + 12 * i;
+      if (at + 12 > n) break;
+      const size_t tag = number(at, 2), type = number(at + 2, 2), many = number(at + 4, 4), value = number(at + 8, 4);
+      if (tag == 330)
+        for (size_t j = 0; j < many && j < 16; ++j) todo.push_back(many == 1 ? value : number(value + 4 * j, 4));
+      if (tag != 51041 || type != 12 || (many != 2 && many != 6) || value + 8 * many > n) continue;
+      Noise found;
+      found.known = true;
+      for (int c = 0; c < 3; ++c) {
+        const size_t pair = value + (many == 6 ? 16 * c : 0);
+        found.perLight[c] = std::bit_cast<double>(number(pair, 8)), found.floor[c] = std::bit_cast<double>(number(pair + 8, 8));
+        found.known = found.known && found.perLight[c] >= 0 && found.perLight[c] < 1 && found.floor[c] >= 0 && found.floor[c] < 1;
+      }
+      if (found.known) return found;
+    }
+  return out;
+}
+
 // AsShotWhiteXY from the first directory of a DNG: the colour of the light, which newer Pixels give in place of a
 // neutral in camera values. LibRaw reads it but does not pass it on. Returns XYZ with Y = 1.
 std::optional<Vec> whiteOf(const uint8_t* d, size_t n) {
@@ -179,6 +210,9 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
     for (int c = 0; c < 3; ++c) blacks.push_back(black(0, 0, c));
   m["levels"] = {{"black", blacks}, {"white", {white[0], white[1], white[2]}},
                  {"baselineExposureEV", dng && std::abs(col.dng_levels.baseline_exposure) < 32 ? col.dng_levels.baseline_exposure : 0.f}};
+
+  const Noise noise = dng ? noiseOf(data, size) : Noise{};
+  m["noise"] = {{"known", noise.known}};
 
   // --- balance and colour
   bool asShot = col.cam_mul[0] > 0 && col.cam_mul[1] > 0 && col.cam_mul[2] > 0;
@@ -401,6 +435,25 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
     }
     const bool turn = flip & 4;
     s.width = turn ? H : W, s.height = turn ? W : H;
+    s.noise = noise;
+    if (s.noise.known && !gains.empty()) {
+      auto& shade = s.noise.shading;
+      shade.width = 33, shade.height = 33;
+      for (int y = 0; y < 33; ++y)
+        for (int x = 0; x < 33; ++x) {
+          double r = ((turn ? x : y) + 0.5) / 33, c = ((turn ? y : x) + 0.5) / 33, sum = 0;
+          if (flip & 2) r = 1 - r;
+          if (flip & 1) c = 1 - c;
+          const int row = int(r * H) & ~1, column = int(c * W) & ~1;
+          for (int q = 0; q < 4; ++q) {  // the four sites of one cell, each with its own map
+            double g = 1;
+            for (auto& map : gains)
+              if (map.covers(row + q / 2, column + q % 2, 1, bayer)) g *= map.at(r, c, 1);
+            sum += g / 4;
+          }
+          shade.stops.push_back(float(std::log2(std::max(sum, 1e-3))));
+        }
+    }
     s.neutral = neutral, s.toXyz = raw2xyz, s.baselineEV = m["levels"]["baselineExposureEV"];
     if (!flip) {
       s.rgb.swap(rgb), s.clip.swap(clip);

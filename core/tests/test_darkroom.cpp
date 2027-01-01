@@ -1,6 +1,7 @@
 // Usage: test_darkroom PROFILE_DIR FIXTURE_DIR [OUTPUT_DIR]
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <cstring>
 
 #include "check.hpp"
@@ -395,6 +396,89 @@ int main(int argc, char** argv) {
     const uint8_t* p = &d.pixels()[(16 * 64 + 32) * 4];
     CHECK(std::abs(p[0] - p[1]) <= 2 && std::abs(p[1] - p[2]) <= 2 && std::abs(p[1] - 116) <= 3, "%d %d %d", p[0], p[1], p[2]);
   }
+  // --- sensor noise: flat areas calm down, averages and edges stay
+  {
+    const int W = 240, H = 160;
+    Scene s;
+    s.width = W, s.height = H, s.noise.known = true;
+    s.noise.perLight = {3e-4, 3e-4, 3e-4}, s.noise.floor = {4e-6, 4e-6, 4e-6};
+    s.toXyz = {{{0.41, 0.36, 0.18}, {0.21, 0.72, 0.07}, {0.02, 0.12, 0.95}}};
+    std::vector<float> truth;
+    std::mt19937 gen(5);
+    std::normal_distribution<double> chance;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        // Dim on the left, then a bright half, and fine stripes below.
+        const double v = y >= 100 ? (x / 2 % 2 ? 0.12 : 0.04) : x < 120 ? 0.01 : 0.2;
+        for (double share : {1.0, 0.6, 0.15}) {
+          truth.push_back(float(v * share));
+          s.rgb.push_back(float(v * share + chance(gen) * std::sqrt(3e-4 * v * share + 4e-6)));
+        }
+      }
+    s.clip.assign(size_t(W) * H, 0);
+    const size_t clipped = size_t(40) * W + 40;
+    s.clip[clipped] = 1;
+    const auto quiet = reduceNoise(s);
+    auto error = [&](const std::vector<float>& v, int x0, int x1, int y0, int y1, int c, double& mean) {
+      double square = 0, n = double(x1 - x0) * (y1 - y0);
+      mean = 0;
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+          const size_t i = 3 * (size_t(y) * W + x) + c;
+          const double d = v[i] - truth[i];
+          mean += d / n, square += d * d / n;
+        }
+      return std::sqrt(square);
+    };
+    double was, now;
+    for (int c = 0; c < 3; ++c) {
+      for (int x0 : {10, 130}) {
+        const double before = error(s.rgb, x0, x0 + 100, 10, 90, c, was), after = error(quiet, x0, x0 + 100, 10, 90, c, now);
+        CHECK(after < 0.35 * before, "flat channel %d: %g from %g", c, after, before);
+        CHECK(std::abs(now - was) < 0.02 * before, "the average moved by %g", now - was);
+      }
+      const double stripes = error(quiet, 10, 230, 106, 154, c, now), edge = error(quiet, 117, 123, 10, 90, c, now);
+      CHECK(stripes < 1.05 * error(s.rgb, 10, 230, 106, 154, c, was) && edge < 1.05 * error(s.rgb, 117, 123, 10, 90, c, was), "detail lost in channel %d", c);
+    }
+    for (int c = 0; c < 3; ++c) CHECK(quiet[3 * clipped + c] == s.rgb[3 * clipped + c]);
+    // Only when the recipe asks, only when the strength is known, and back again without a trace.
+    Darkroom n(e);
+    n.setScene(s, "noisy");
+    Json r = recipe(), q = recipe();
+    q["reconstruction"]["noise"] = "estimated";
+    const Json plain = n.render(r, 240), calm = n.render(q, 240), back = n.render(r, 240);
+    CHECK(calm["computed"][0] == "noise" && calm["printPixels"] != plain["printPixels"] && calm["negative"] != plain["negative"]);
+    CHECK(back["printPixels"] == plain["printPixels"]);
+    s.noise.known = false;
+    n.setScene(s, "unknown");
+    CHECK(n.render(q, 240)["printPixels"] == plain["printPixels"]);
+  }
+  // --- the vivid variant: greys as before, colours stronger, the same negative for no other reason
+  {
+    auto patch = [&](std::array<int, 3> rgb, const char* stock, double ev) {
+      std::vector<uint8_t> flat(64 * 64 * 4, 255);
+      for (size_t i = 0; i < flat.size(); ++i)
+        if (i % 4 < 3) flat[i] = uint8_t(rgb[i % 4]);
+      Darkroom v(e);
+      v.setPreviewGrain(false);
+      v.openPicture(flat.data(), 64, 64);
+      Json r = recipe();
+      r["source"]["balance"] = "as-shot", r["stock"] = stock, r["exposureEV"] = ev;
+      v.render(r, 64);
+      const uint8_t* p = &v.pixels()[4 * (32 * 64 + 32)];
+      return std::array<int, 3>{p[0], p[1], p[2]};
+    };
+    for (double ev : {-2.0, 0.0, 2.0})
+      for (int level : {20, 118, 220}) {
+        const auto a = patch({level, level, level}, "night-500t@1", ev), b = patch({level, level, level}, "night-500t-vivid@1", ev);
+        for (int c = 0; c < 3; ++c) CHECK(std::abs(a[c] - b[c]) <= 1, "grey %d at %g: %d became %d", level, ev, a[c], b[c]);
+      }
+    for (auto colour : {std::array<int, 3>{190, 50, 50}, {50, 90, 190}, {60, 150, 70}}) {
+      const auto a = patch(colour, "night-500t@1", 0), b = patch(colour, "night-500t-vivid@1", 0);
+      auto range = [](const auto& p) { return *std::max_element(p.begin(), p.end()) - *std::min_element(p.begin(), p.end()); };
+      CHECK(range(b) > range(a) + 5, "%d against %d", range(b), range(a));
+    }
+  }
   // --- recipes with mistakes name the field
   auto bad = [&](const char* pointer, Json value, const char* expect) {
     Json r = recipe();
@@ -409,6 +493,7 @@ int main(int argc, char** argv) {
   bad("/stock", "kodak", "stock");
   bad("/schemaVersion", 2, "schemaVersion");
   bad("/reconstruction/highlights", "magic", "reconstruction.highlights");
+  bad("/reconstruction/noise", "some", "reconstruction.noise");
   bad("/process", "push-two", "process");
   bad("/seed", 1.5, "seed");
   bad("/seed", -1, "seed");

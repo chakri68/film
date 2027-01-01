@@ -250,6 +250,30 @@ test("phone pictures keep their HDR highlights and wide colours", async ({ page 
   expect(Math.abs(broken.topLeft[1] - broken.topRight[1])).toBeLessThan(4);
 });
 
+test("vivid colour and camera noise are choices that undo and travel in the recipe", async ({ page }) => {
+  await open(page, join(raws, "hdrplus-33TJ_20150731_214303_007-merged.dng"));
+  const look = () => page.getByLabel("Current print").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const settled = async () => (await expect(status(page)).toHaveText("Print ready."), look());
+  const first = await settled();
+  const fresh = await savedRecipe(page);
+  expect([fresh.stock, fresh.reconstruction.noise]).toEqual(["night-500t@1", "estimated"]);
+  await page.getByRole("radiogroup", { name: "Colour" }).or(page.getByRole("group", { name: "Colour" })).getByText("Vivid").click();
+  await expect.poll(look).not.toBe(first);
+  const vivid = await settled();
+  await page.getByRole("radiogroup", { name: "Camera noise" }).or(page.getByRole("group", { name: "Camera noise" })).getByText("As recorded").click();
+  await expect.poll(look).not.toBe(vivid);
+  const both = await savedRecipe(page);
+  expect([both.stock, both.reconstruction.noise]).toEqual(["night-500t-vivid@1", "measured"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(look).toBe(vivid);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(look).toBe(first);
+  // A finished picture says nothing about its sensor, so there is nothing to choose.
+  await page.setInputFiles("#photo", asFile("phone.jpg", await phonePicture(page)));
+  await expect(page.locator("#photo-info")).toContainText("phone.jpg");
+  await expect(page.getByText("Camera noise")).toHaveCount(0);
+});
+
 test("prints with the network off", async ({ page, context }) => {
   await context.setOffline(true);
   await open(page, campfire);

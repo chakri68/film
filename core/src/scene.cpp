@@ -271,6 +271,73 @@ ColourField colourField(const Scene& s) {
 }
 }  // namespace
 
+std::vector<float> reduceNoise(const Scene& s) {
+  constexpr int kReach = 5;            // pixels to each side
+  constexpr double kAlwaysKept = 0.2;  // some noise in brightness stays, or flat areas look like plastic
+  constexpr double kWeight[3] = {1, 2, 1};  // brightness: weak channels, which are the noisy ones, count for little
+  const int W = s.width, H = s.height;
+  std::vector<float> out(s.rgb.size());
+  // Sums over the window's height for each column: three values, then the products rr gg bb rg gb br.
+  typedef std::array<double, 9> Sums;
+  std::vector<Sums> columns(W);
+  auto row = [&](int y, double sign) {
+    const float* p = &s.rgb[size_t(y) * W * 3];
+    for (int x = 0; x < W; ++x, p += 3) {
+      const double v[3] = {p[0], p[1], p[2]};
+      for (int c = 0; c < 3; ++c) columns[x][c] += sign * v[c], columns[x][c + 3] += sign * v[c] * v[c], columns[x][c + 6] += sign * v[c] * v[(c + 1) % 3];
+    }
+  };
+  for (int y = 0; y < std::min(kReach, H); ++y) row(y, 1);
+  for (int y = 0; y < H; ++y) {
+    if (y + kReach < H) row(y + kReach, 1);
+    if (y > kReach) row(y - kReach - 1, -1);
+    const int rows = std::min(y + kReach, H - 1) - std::max(y - kReach, 0) + 1;
+    Sums sum{};
+    for (int x = 0; x < std::min(kReach, W); ++x)
+      for (int k = 0; k < 9; ++k) sum[k] += columns[x][k];
+    double shade = 1;
+    for (int x = 0; x < W; ++x) {
+      if (x + kReach < W)
+        for (int k = 0; k < 9; ++k) sum[k] += columns[x + kReach][k];
+      if (x > kReach)
+        for (int k = 0; k < 9; ++k) sum[k] -= columns[x - kReach - 1][k];
+      if (!s.noise.shading.stops.empty() && x % 16 == 0) shade = std::exp2(s.noise.shading.at((x + 0.5f) / W, (y + 0.5f) / H));
+      const size_t i = size_t(y) * W + x;
+      if (s.clip[i]) {
+        for (int c = 0; c < 3; ++c) out[3 * i + c] = s.rgb[3 * i + c];
+        continue;
+      }
+      const double n = rows * (std::min(x + kReach, W - 1) - std::max(x - kReach, 0) + 1);
+      double mean[3], noise[3], varies[3][3], with[3], light = 0, brightness = 0, lightVaries = 0, lightNoise = 0;
+      for (int c = 0; c < 3; ++c) {
+        mean[c] = sum[c] / n;
+        noise[c] = shade * (s.noise.perLight[c] * std::max(0.0, mean[c]) + shade * s.noise.floor[c]);
+        light += kWeight[c] * s.rgb[3 * i + c], brightness += kWeight[c] * mean[c], lightNoise += kWeight[c] * kWeight[c] * noise[c];
+      }
+      for (int c = 0; c < 3; ++c) {
+        const int d = (c + 1) % 3;
+        varies[c][c] = sum[c + 3] / n - mean[c] * mean[c];
+        varies[c][d] = varies[d][c] = sum[c + 6] / n - mean[c] * mean[d];
+      }
+      for (int c = 0; c < 3; ++c) {
+        with[c] = kWeight[0] * varies[c][0] + kWeight[1] * varies[c][1] + kWeight[2] * varies[c][2];
+        lightVaries += kWeight[c] * with[c];
+      }
+      // Detail in brightness, and how each channel follows it here. What a channel does on its own is colour detail.
+      const double real = std::max(0.0, lightVaries - lightNoise), keep = real > 0 ? real / lightVaries : 0, step = light - brightness;
+      const double spare = brightness > 0 ? std::max(0.0, kAlwaysKept - keep) / brightness : 0;
+      for (int c = 0; c < 3; ++c) {
+        const double follows = real > 0 ? (with[c] - kWeight[c] * noise[c]) / real * keep : 0;  // small where detail is doubtful
+        const double own = varies[c][c] - 2 * follows * with[c] + follows * follows * lightVaries;
+        const double ownNoise = noise[c] * (1 - 2 * follows * kWeight[c]) + follows * follows * lightNoise;
+        const double colour = own > ownNoise && own > 0 ? std::min(1.0, 1 - ownNoise / own) : 0;
+        out[3 * i + c] = float(mean[c] + (follows + spare * mean[c]) * step + colour * (s.rgb[3 * i + c] - mean[c] - follows * step));
+      }
+    }
+  }
+  return out;
+}
+
 std::vector<Extension> extendHighlights(const Scene& s, double capEV) {
   std::vector<Extension> out;
   if (capEV <= 0 || std::none_of(s.clip.begin(), s.clip.end(), [](uint8_t c) { return c != 0; })) return out;

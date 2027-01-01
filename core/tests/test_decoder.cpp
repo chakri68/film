@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
     CHECK(d.manifest["ok"] == true, "%s: %s", name.c_str(), d.manifest.value("error", "").c_str());
     if (d.manifest["ok"] != true) continue;
     CHECK(bytes == copy, "source bytes changed");
+    CHECK(d.manifest["noise"]["known"] == (name.find(".dng") != std::string::npos), "%s", name.c_str());
     CHECK(d.manifest["layout"]["kind"] == "bayer", "%s", name.c_str());
     CHECK(d.manifest["renderable"] == true, "%s %s", name.c_str(), d.manifest["blockers"].dump().c_str());
     double kelvin = d.manifest["balance"]["estimatedKelvin"];

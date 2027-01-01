@@ -75,15 +75,16 @@ std::string fingerprint(const void* data, size_t bytes) {
 Recipe parseRecipe(const Json& j) {
   if (!j.is_object()) throw std::runtime_error("This is not a darkroom recipe.");
   number(j, "", "schemaVersion", 1, 1);
-  choice(j, "", "stock", {"night-500t@1"});
   choice(j, "", "fit", {"contain"});
   choice(j, "print", "paper", {"colour-paper@1"});
   choice(j, "print", "enlarger", {"enlarger@1"});
   choice(j, "print", "calibration", {"print-calibration@1"});
   choice(j, "print", "view", {"D50"});
   Recipe r;
+  r.stock = choice(j, "", "stock", {"night-500t@1", "night-500t-vivid@1"});
   r.asShot = choice(j, "source", "balance", {"tungsten", "as-shot"}) == "as-shot";
   r.estimated = choice(j, "reconstruction", "highlights", {"estimated", "measured"}) == "estimated";
+  if (j["reconstruction"].contains("noise")) r.quiet = choice(j, "reconstruction", "noise", {"estimated", "measured"}) == "estimated";
   r.maxExtensionEV = number(j, "reconstruction", "maxExtensionEV", 0, 6);
   r.exposureEV = number(j, "", "exposureEV", -5, 5);
   r.process = choice(j, "", "process", {"normal", "push-one", "pull-one"});
@@ -144,6 +145,8 @@ Json Darkroom::openPicture(const uint8_t* rgba, int width, int height, Primaries
 void Darkroom::setScene(Scene s, std::string id) {
   scene_ = std::move(s);
   sceneId_ = std::move(id);
+  otherRgb_ = {};
+  quiet_ = false;
   extensionKey_ = "";
   previews_[0] = previews_[1] = {};
   full_ = {};
@@ -229,11 +232,23 @@ void Darkroom::scatter(Light& light) const {
   }
 }
 
+// A named experiment, not a measured effect: where one layer is exposed more than the others, it holds them back as
+// it develops. Done on exposure, so greys, tone curves and grain stay those of the stock. Fades out towards black.
+void Darkroom::couple(Light& light) const {
+  const float k = float(engine_.profiles().vividCoupling);
+  for (size_t i = 0; i < light.layers.size(); i += 3) {
+    float* v = &light.layers[i];
+    float l[3], mean = 0;
+    for (int c = 0; c < 3; ++c) mean += (l[c] = std::log(std::max(v[c], 0.f) + 1e-3f)) / 3;
+    for (int c = 0; c < 3; ++c) v[c] *= std::exp(k * (l[c] - mean));
+  }
+}
+
 namespace {
 std::string extensionKey(const std::string& scene, const Recipe& r) {
-  return scene + (r.estimated ? "|est" + Json(r.maxExtensionEV).dump() : "|meas");
+  return scene + (r.quiet ? "|quiet" : "") + (r.estimated ? "|est" + Json(r.maxExtensionEV).dump() : "|meas");
 }
-std::string lightKey(const std::string& scene, const Recipe& r) { return extensionKey(scene, r) + (r.asShot ? "|as-shot" : "|tungsten"); }
+std::string lightKey(const std::string& scene, const Recipe& r) { return extensionKey(scene, r) + (r.asShot ? "|as-shot" : "|tungsten") + "|" + r.stock; }
 }  // namespace
 
 Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
@@ -241,6 +256,12 @@ Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
   const double scale = std::min(1.0, double(longEdge) / std::max(scene_.width, scene_.height));
   const int w = std::max(8, int(std::lround(scene_.width * scale))), h = std::max(8, int(std::lround(scene_.height * scale)));
   if (const std::string key = extensionKey(sceneId_, r); key != extensionKey_) {
+    if (scene_.noise.known && r.quiet != quiet_) {
+      if (otherRgb_.empty()) otherRgb_ = reduceNoise(scene_);
+      scene_.rgb.swap(otherRgb_);
+      quiet_ = r.quiet;
+      computed.push_back("noise");
+    }
     extension_ = r.estimated ? extendHighlights(scene_, r.maxExtensionEV) : std::vector<Extension>();
     extensionKey_ = key;
     computed.push_back("highlights");
@@ -250,6 +271,7 @@ Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
     light.width = w, light.height = h;
     buildLayers(r, light);
     scatter(light);
+    if (r.stock == "night-500t-vivid@1") couple(light);
     light.key = key;
     computed.push_back("light");
   }

@@ -11,6 +11,8 @@ struct Recipe {
   bool asShot = false;
   bool estimated = true;
   double maxExtensionEV = 3;
+  bool quiet = false;  // sensor noise reduced where the file says how strong it is; recipes from before have no such field
+  std::string stock = "night-500t@1";
   double exposureEV = 0;
   std::string process = "normal";
   uint32_t seed = 84217;  // which piece of film; recipes from before grain existed have none
@@ -124,11 +126,14 @@ class Darkroom {
   void prepareFineTransform(const Recipe& r);
   void buildLayers(const Recipe& r, Light& light);
   void scatter(Light& light) const;
+  void couple(Light& light) const;
   Engine engine_;
   GrainModel grain_;
   std::shared_ptr<const SpectralLight> spectral_;  // built with the first photograph; tile helpers never need it
   Decoded decoded_;
   Scene scene_;
+  std::vector<float> otherRgb_;  // the picture with noise reduced while scene_ holds it as recorded, or the other way round
+  bool quiet_ = false;           // scene_ has its noise reduced
   std::string sceneId_, extensionKey_, transformKey_, fineTransformKey_;
   std::vector<Extension> extension_;
   Preview previews_[2];  // small, for moving controls, and sharp

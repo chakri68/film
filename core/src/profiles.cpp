@@ -72,6 +72,8 @@ Profiles build(const Files& f) {
     for (int i = 0; i < 3; ++i)
       if (p.coreSigmaUm[i] < 0 || p.haloSigmaUm[i] < 0 || p.haloShare[i] < 0 || p.haloShare[i] > 1)
         throw std::runtime_error("scatter radii must be positive and shares within 0 to 1");
+    p.vividCoupling = at(kStock, "vivid").at("coupling").get<double>();
+    if (!(p.vividCoupling >= 0 && p.vividCoupling <= 1)) throw std::runtime_error("coupling must be between 0 and 1");
     const Json& grain = at(kStock, "grain");
     p.grain = {grain.at("hits").get<int>(), grain.at("radiusUm").get<decltype(p.grain.radiusUm)>(),
                grain.at("dyePerGrain").get<decltype(p.grain.dyePerGrain)>(), grain.at("logSigma").get<double>(),
