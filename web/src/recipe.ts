@@ -1,17 +1,18 @@
+export type Film = "night-500t" | "day-160d";
 export interface Recipe {
   schemaVersion: 1;
   engineVersion: string;
-  source: { sha256: string; balance: "tungsten" | "as-shot" };
+  source: { sha256: string; balance: "tungsten" | "daylight" | "as-shot" }; // the light the film is made for, or the camera's
   reconstruction: { highlights: "estimated" | "measured"; maxExtensionEV: number; noise?: "estimated" | "measured" }; // none in older recipes, as measured
   fit: "contain";
-  stock: "night-500t@1" | "night-500t-vivid@1";
+  stock: `${Film}@1` | `${Film}-vivid@1`;
   exposureEV: number;
   process: "pull-one" | "normal" | "push-one";
   seed: number; // which piece of film
   print: {
     paper: "colour-paper@1";
     enlarger: "enlarger@1";
-    calibration: "print-calibration@1";
+    calibration: "print-calibration@1" | "print-calibration-day-160d@1"; // one for each film
     exposureEV: number;
     filterCMY: [number, number, number];
     view: "D50";
@@ -49,3 +50,15 @@ export const freshRecipe = (sha256 = "", approximate = false): Recipe => ({
   },
   render: { longEdge: LONG_EDGE, display: "display-optimised", output: "sRGB" },
 });
+export const filmOf = (r: Recipe): Film => (r.stock.startsWith("day-160d") ? "day-160d" : "night-500t");
+export const isVivid = (r: Recipe) => r.stock.endsWith("-vivid@1");
+// Another film, colour or light. Each film has a light it is made for and a print calibration of its own.
+export function load(r: Recipe, { film = filmOf(r), vivid = isVivid(r), matchCamera = r.source.balance === "as-shot" }): Recipe {
+  const day = film === "day-160d";
+  return {
+    ...r,
+    stock: `${film}${vivid ? "-vivid" : ""}@1`,
+    source: { ...r.source, balance: matchCamera ? "as-shot" : day ? "daylight" : "tungsten" },
+    print: { ...r.print, calibration: day ? "print-calibration-day-160d@1" : "print-calibration@1" },
+  };
+}

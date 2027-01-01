@@ -9,8 +9,8 @@ import { meter, type Reading } from "./meter";
 import { follow, lock, Negatives, type Negative } from "./Negatives";
 import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { enlargement, longEdge, paint, placeAround, standIn } from "./region";
-import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
-import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
+import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, filmOf, isVivid, load, type FileFormat, type Recipe } from "./recipe";
+import { COLOUR, DEVELOPMENT, differences, DISPLAY, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
 interface Photo {
@@ -55,6 +55,8 @@ const megabytes = (bytes: number) => `${Math.round(bytes / 1e7) * 10} MB`;
 const percent = (p: Progress) => `${Math.floor((100 * p.done) / p.total)}%${remaining(p)}`;
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
+// Whether a profile belongs to a film that a recipe does not use.
+const otherFilm = (file: string, r: Recipe) => (filmOf(r) === "day-160d" ? /^(night-500t|print-calibration)\.json$/ : /day-160d\.json$/).test(file);
 const UNTOUCHED = { past: [] as Recipe[], future: [] as Recipe[] }; // the next one to go to is last in each
 const SAME_STEP = 800; // ms between moves of one slider that still count as one change
 
@@ -351,7 +353,7 @@ export function App() {
         setProblem(`The recipe was not applied. ${checked.error}`);
         return false;
       }
-      const changed = Object.entries(saved.resolved?.profiles ?? {}).filter(([name, hash]) => profiles.current[name] !== hash);
+      const changed = Object.entries(saved.resolved?.profiles ?? {}).filter(([name, hash]) => profiles.current[name] !== hash && !otherFilm(name, saved) && name !== "profile-provenance.json"); // that one only explains
       setAwaiting(undefined);
       window.clearTimeout(settle.current); // a slider let go a moment ago must not print its old settings afterwards
       setRecipe(saved);
@@ -452,6 +454,10 @@ export function App() {
   const { print } = recipe;
   const filter = (i: number, v: number) => print.filterCMY.map((old, k) => (k === i ? v : old)) as [number, number, number];
   const clipped = photo ? Math.max(...photo.manifest.clipping.fraction) : 0;
+  const film = filmOf(recipe);
+  // Only when the camera is sure enough: light between lamps and daylight suits either film.
+  const light = photo?.manifest.balance?.present && recipe.source.balance !== "as-shot" ? photo.manifest.balance.estimatedKelvin : undefined;
+  const unsuited = !light ? "" : film === "night-500t" && light > 4300 ? "The camera saw daylight here. Day 160D is made for it." : film === "day-160d" && light < 3700 ? "The camera saw lamplight here. Night 500T is made for it." : "";
   const settled = !!info && made === recipe;
   const busy = !!exporting;
   const drawing = !!closeUp && !table && (closeUpState !== "done" || (!!kept && keptState !== "done") || !settled);
@@ -556,17 +562,21 @@ export function App() {
           <legend className="hidden">Print settings</legend>
           <section>
             <h2>Film</h2>
-            <p className="note">Night 500T, balanced for tungsten light. An original synthetic stock.</p>
+            <Choice label="Film" value={film} options={FILM} onChange={(film) => change(load(recipe, { film }))} />
+            <p className="note">
+              {film === "day-160d" ? "For sunlight and flash. Fine grain and clear contrast. Lamps turn golden." : "For lamps at night. Gentle contrast, more grain, and a glow around lights. Daylight turns blue."} An original synthetic film.
+            </p>
+            {unsuited && <p className="note" id="film-hint"><strong>{unsuited}</strong></p>}
             <Choice
-              label="Colour" value={recipe.stock}
-              options={STOCK}
-              onChange={(stock) => change({ ...recipe, stock })}
+              label="Colour" value={isVivid(recipe) ? "vivid" : "natural"}
+              options={COLOUR}
+              onChange={(colour) => change(load(recipe, { vivid: colour === "vivid" }))}
             />
-            <p className="note">{recipe.stock === "night-500t@1" ? "Gentle colours, kind to skin." : "Stronger reds, blues and neon. Lamplit skin turns more orange."}</p>
+            <p className="note">{isVivid(recipe) ? "Stronger reds, blues and neon. Lamplit skin turns more orange." : "Gentle colours, kind to skin."}</p>
             <Choice
-              label="Light" value={recipe.source.balance}
+              label="Light" value={recipe.source.balance === "as-shot" ? "as-shot" : "film"}
               options={LIGHT}
-              onChange={(balance) => change({ ...recipe, source: { ...recipe.source, balance } })}
+              onChange={(light) => change(load(recipe, { matchCamera: light === "as-shot" }))}
             />
           </section>
           <section>

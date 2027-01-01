@@ -1,5 +1,5 @@
 import type { Manifest, Place, Spot } from "./protocol";
-import type { Recipe } from "./recipe";
+import { isVivid, type Recipe } from "./recipe";
 
 const LAYERS = [
   { letter: "R", light: "Red", dye: "Cyan", colour: "#e66767" },
@@ -68,7 +68,7 @@ function approximations(recipe: Recipe, manifest: Manifest, outOfRange: number) 
     ...(outOfRange > 0.0005 ? [`${(outOfRange * 100).toFixed(1)}% of the frame has colours too pure to match with a real light, so the nearest one is used.`] : []),
     recipe.reconstruction.highlights === "estimated" ? `Light lost to clipping is estimated, by at most ${recipe.reconstruction.maxExtensionEV} stops.` : "Light lost to clipping is not replaced.",
     ...(manifest.approximate ? [] : manifest.noise?.known && recipe.reconstruction.noise === "estimated" ? ["Camera noise is reduced by the strength the file states. Very faint texture can go with it."] : ["Camera noise is left in, so dark areas hold both noise and film grain."]),
-    ...(recipe.stock === "night-500t@1" ? [] : ["Vivid colour is an experiment chosen by eye, not a measured film effect."]),
+    ...(!isVivid(recipe) ? [] : ["Vivid colour is an experiment chosen by eye, not a measured film effect."]),
     ...(recipe.process === "normal" ? [] : ["Push and pull use made-up curves, not measured ones."]),
     `Grain pattern ${recipe.seed}. The preview shows its strength, not single grains.`,
   ];

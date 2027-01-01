@@ -560,6 +560,51 @@ int main(int argc, char** argv) {
     try { empty.lightTable(r, 96); } catch (const std::runtime_error&) { refused = true; }
     CHECK(refused);
   }
+  // --- the daylight film
+  {
+    const Files files = readProfileDir(argv[1]);
+    const Engine day(loadProfiles(files, true, kDay), calibrationFromJson(files.at(calibrationFile(kDay))));
+    const Calibration again = Engine::calibrate(loadProfiles(files, false, kDay));
+    CHECK(std::abs(again.exposureLog10 - day.calibration().exposureLog10) < 1e-9 && std::abs(again.filterCMY[2] - day.calibration().filterCMY[2]) < 1e-9, "the stored calibration is out of date");
+    for (double ev = -5; ev <= 5; ev += 0.5) {  // greys in daylight stay grey
+      const Vec3 v = day.display(day.printXYZ(day.develop({1, 1, 1}, ev, "normal"), 0, {0, 0, 0}), Display::Optimised);
+      CHECK(*std::max_element(v.begin(), v.end()) - *std::min_element(v.begin(), v.end()) < 0.02, "grey at %g: %g %g %g", ev, v[0], v[1], v[2]);
+    }
+    const GrainModel fine(day.profiles()), coarse(e.profiles());
+    CHECK(fine.worstError() < 0.02, "%g", fine.worstError());
+    for (int c = 0; c < 3; ++c)
+      for (double at : {-0.9, 0.0, 0.9}) CHECK(fine.variance(c, at, "normal") < 0.7 * coarse.variance(c, at, "normal"), "layer %d at %g", c, at);
+    // One darkroom with both films. Going to the other and back changes nothing.
+    std::vector<uint8_t> ramp(96 * 64 * 4, 255);
+    for (int i = 0; i < 96 * 64; ++i)
+      for (int c = 0; c < 3; ++c) ramp[4 * i + c] = uint8_t((i % 96) * (c == 1 ? 2.6 : 2));
+    Darkroom both(files), one(e);
+    both.openPicture(ramp.data(), 96, 64), one.openPicture(ramp.data(), 96, 64);
+    Json n = recipe(), d = recipe();
+    d["stock"] = "day-160d@1", d["source"]["balance"] = "daylight", d["print"]["calibration"] = "print-calibration-day-160d@1";
+    const Json first = both.render(n, 96), other = both.render(d, 96);
+    const std::vector<uint8_t> film = (both.lightTable(d, 96), both.tablePixels());
+    CHECK(first["printPixels"] == one.render(n, 96)["printPixels"] && other["printPixels"] != first["printPixels"] && other["negative"] != first["negative"]);
+    CHECK(both.render(n, 96)["printPixels"] == first["printPixels"] && both.render(d, 96)["printPixels"] == other["printPixels"]);
+    both.lightTable(n, 96);
+    CHECK(both.tablePixels() != film && (both.lightTable(d, 96), both.tablePixels()) == film);
+    // Light of the balance it is made for comes out neutral, and lamps come out warm.
+    auto cast = [&](const Json& r, double kelvin) {
+      const Engine& x = r["stock"] == "day-160d@1" ? day : e;
+      Spectrum s{};
+      for (int i = 0; i < kBands; ++i) { const double w = (380 + 5 * i) * 1e-9; s[i] = std::pow(w, -5) / (std::exp(1.4387769e-2 / (w * kelvin)) - 1); }
+      Vec3 h = x.layerExposure(s);
+      const double g = h[1];
+      for (double& v : h) v /= g;
+      const Vec3 v = x.display(x.printXYZ(x.develop(h, 0, "normal"), 0, {0, 0, 0}), Display::Optimised);
+      return v[0] - v[2];
+    };
+    CHECK(std::abs(cast(d, 5500)) < 0.01 && cast(d, 3200) > 0.15 && cast(n, 5500) < -0.15, "%g %g %g", cast(d, 5500), cast(d, 3200), cast(n, 5500));
+    Json mixed = d;
+    mixed["source"]["balance"] = "tungsten";
+    CHECK(failure([&] { parseRecipe(mixed); }).find("source.balance") != std::string::npos);
+    CHECK(failure([&] { one.render(d, 96); }).find("not loaded") != std::string::npos);
+  }
   // --- marks where detail is missing
   {
     constexpr int W = 128, H = 64;  // a grey ramp, with a part the camera lost at the bright end

@@ -30,10 +30,10 @@ def knots(lo, hi, step, fn):
     base = fn(xs[0])
     return {"logH": xs, "dye": [r(fn(x) - base) for x in xs]}
 
-def curves(gamma, shift):
+def curves(gamma, shift, balance=BALANCE):
     # Development moves the toe but not the shoulder: exposure is over before it starts.
     # order: red-, green-, blue-sensitive layer
-    per = [(BALANCE[0], 0.0), (1.0, 0.0), (BALANCE[1], 0.0)]
+    per = [(balance[0], 0.0), (1.0, 0.0), (balance[1], 0.0)]
     return [knots(-3.4, 3.6, 0.1, lambda x, g=g, s=s: s_curve(x, gamma * g, -1.45 + shift + s, 2.5, 0.17))
             for g, s in per]
 
@@ -56,6 +56,18 @@ stock = {
     "grain": {"hits": 4, "radiusUm": [[1.5, 0.9], [1.4, 0.85], [1.7, 1.05]],
               "dyePerGrain": [[2.923, 0.04871], [2.679, 0.04464], [4.932, 0.08219]], "logSigma": 0.3, "maxRadiusRatio": 2.0,
               "starvation": [20, 10]},
+}
+# For sunlight and flash. The same dyes, mask and paper as Night 500T, so both print alike, with its own light balance,
+# a little more contrast, finer grain and less glow. The name is a design target, not a certified speed.
+DAY_BALANCE = (0.943, 1.162)  # red and blue gamma
+daylight = {**stock, "id": "day-160d@1",
+    "balance": {"illuminant": "blackbody", "kelvin": 5500},
+    # Tuned under daylight by tools/colour-retune/daylight.cpp.
+    "sensitivity": [add(bump(651, 36, 20)), add(bump(551.5, 20, 15)), add(bump(447.1, 30, 15))],
+    "curves": {"normal": curves(0.60, 0.0, DAY_BALANCE), "push-one": curves(0.72, -0.12, DAY_BALANCE), "pull-one": curves(0.50, 0.08, DAY_BALANCE)},
+    "scatter": {"coreSigmaUm": [3.2, 2.4, 2.0], "haloSigmaUm": [80.0, 55.0, 35.0], "haloShare": [0.015, 0.005, 0.001]},
+    "grain": {**stock["grain"], "radiusUm": [[r(0.85 * v) for v in pair] for pair in stock["grain"]["radiusUm"]],
+              "dyePerGrain": [[r(0.45 * v) for v in pair] for pair in stock["grain"]["dyePerGrain"]]},
 }
 paper = {
     "schema": "paper@1", "id": "colour-paper@1", "wavelengths": stock["wavelengths"],
@@ -116,7 +128,15 @@ provenance = {"schema": "provenance@1", "files": {
         A("/maxDensity", "visual density above paper white", "Computed by the engine", "fitted", "follows from inputs"),
         A("/residual", "XYZ", "Solver residual", "fitted", "exact")],
 }}
+night = provenance["files"]["night-500t.json"]
+provenance["files"]["day-160d.json"] = [{**e, **{
+    "/balance": {"source": "Nominal daylight design balance, as a black body"},
+    "/scatter": {"source": "Authored smaller than in Night 500T, as for a still film with stronger halation protection. Not measured"},
+    "/vivid": {"source": "As chosen for Night 500T"},
+    "/grain": {"source": "Night 500T with 0.85 of the radius and 0.45 of the dye per grain, for a slower film. Not a measured granularity"},
+}.get(e["path"], {})} for e in night]
+provenance["files"]["print-calibration-day-160d.json"] = provenance["files"]["print-calibration.json"]
 out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-for name, data in {"night-500t.json": stock, "colour-paper.json": paper, "enlarger.json": enlarger,
+for name, data in {"night-500t.json": stock, "day-160d.json": daylight, "colour-paper.json": paper, "enlarger.json": enlarger,
                    "developer.json": developer, "profile-provenance.json": provenance}.items():
     (out / name).write_text(json.dumps(data, indent=1) + "\n")

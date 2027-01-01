@@ -7,11 +7,9 @@
 
 namespace darkroom {
 namespace {
-const char* kStock = "night-500t.json";
 const char* kPaper = "colour-paper.json";
 const char* kEnlarger = "enlarger.json";
 const char* kDeveloper = "developer.json";
-const char* kCalibration = "print-calibration.json";
 const char* kProvenance = "profile-provenance.json";
 const char* kObserver = "observer-d50.json";
 
@@ -52,7 +50,9 @@ Curves curves(const Json& j) {
     c[i] = Curve(j[i].at("logH").get<std::vector<double>>(), j[i].at("dye").get<std::vector<double>>());
   return c;
 }
-Profiles build(const Files& f) {
+Profiles build(const Files& f, const std::string& stock) {
+  const std::string stockFile = stock + ".json";
+  const char* kStock = stockFile.c_str();
   Profiles p;
   std::string where;
   try {
@@ -159,9 +159,12 @@ double Curve::operator()(double x) const {
          (t3 - t2) * h * m_[i + 1];
 }
 
-std::vector<std::string> validateProfiles(const Files& files, bool requireCalibration) {
+std::string calibrationFile(const std::string& stock) { return stock == kNight ? "print-calibration.json" : "print-calibration-" + stock + ".json"; }
+
+std::vector<std::string> validateProfiles(const Files& files, bool requireCalibration, const std::string& stock) {
+  const std::string kCalibration = calibrationFile(stock);
   std::vector<std::string> problems;
-  std::vector<std::string> names = {kStock, kPaper, kEnlarger, kDeveloper, kProvenance, kObserver};
+  std::vector<std::string> names = {stock + ".json", kPaper, kEnlarger, kDeveloper, kProvenance, kObserver};
   if (requireCalibration) names.push_back(kCalibration);
   for (auto& n : names)
     if (!files.count(n)) problems.push_back(n + ": file is missing");
@@ -204,7 +207,7 @@ std::vector<std::string> validateProfiles(const Files& files, bool requireCalibr
   }
   if (problems.empty()) {
     try {
-      build(files);
+      build(files, stock);
       if (requireCalibration) calibrationFromJson(files.at(kCalibration));
     } catch (const std::exception& e) {
       problems.push_back(e.what());
@@ -213,24 +216,24 @@ std::vector<std::string> validateProfiles(const Files& files, bool requireCalibr
   return problems;
 }
 
-Profiles loadProfiles(const Files& files, bool requireCalibration) {
-  auto problems = validateProfiles(files, requireCalibration);
+Profiles loadProfiles(const Files& files, bool requireCalibration, const std::string& stock) {
+  auto problems = validateProfiles(files, requireCalibration, stock);
   if (!problems.empty()) {
     std::string msg = "Invalid profiles:";
     for (auto& p : problems) msg += "\n  " + p;
     throw std::runtime_error(msg);
   }
-  return build(files);
+  return build(files, stock);
 }
 
 Calibration calibrationFromJson(const Json& j) {
   return {j.at("exposureLog10").get<double>(), vec3(j.at("filterCMY")),        vec3(j.at("paperWhiteXYZ")),
           vec3(j.at("paperBlackXYZ")),         j.at("maxDensity").get<double>(), j.at("residual").get<double>()};
 }
-Json calibrationToJson(const Calibration& c) {
+Json calibrationToJson(const Calibration& c, const std::string& stock) {
   return {{"schema", "print-calibration@1"},
-          {"id", "print-calibration@1"},
-          {"for", {{"stock", "night-500t@1"}, {"process", "normal"}, {"enlarger", "enlarger@1"}, {"paper", "colour-paper@1"}}},
+          {"id", stock == kNight ? "print-calibration@1" : "print-calibration-" + stock + "@1"},
+          {"for", {{"stock", stock + "@1"}, {"process", "normal"}, {"enlarger", "enlarger@1"}, {"paper", "colour-paper@1"}}},
           {"aimReflectance", 0.18},
           {"exposureLog10", c.exposureLog10},
           {"filterCMY", c.filterCMY},

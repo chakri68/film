@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 
 #include "decoder.hpp"
@@ -12,7 +13,9 @@ struct Recipe {
   bool estimated = true;
   double maxExtensionEV = 3;
   bool quiet = false;  // sensor noise reduced where the file says how strong it is; recipes from before have no such field
-  std::string stock = "night-500t@1";
+  std::string stock = "night-500t@1";  // with its variant and version
+  std::string film = kNight;
+  bool vivid = false;
   double exposureEV = 0;
   std::string process = "normal";
   uint32_t seed = 84217;  // which piece of film; recipes from before grain existed have none
@@ -59,7 +62,8 @@ TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTran
 // One open photograph. Each stage is kept under a key of the inputs that affect it.
 class Darkroom {
  public:
-  explicit Darkroom(Engine engine) : engine_(std::move(engine)), grain_(engine_.profiles()) {}
+  explicit Darkroom(Engine night) { films_[kNight] = std::make_shared<Film>(std::move(night)); }
+  explicit Darkroom(const Files& profiles);  // with every film. All but Night 500T are only built when first used
   Json open(const uint8_t* data, size_t size);  // the decoder manifest; the old photo stays on failure
   // A finished picture, approximate.
   Json openPicture(const uint8_t* rgba, int width, int height, Primaries primaries = Primaries::Srgb, GainMap gain = {});
@@ -101,7 +105,7 @@ class Darkroom {
   void endReference();  // frees the pixels and working light, so copy the pixels first
   const std::vector<uint8_t>& referencePixels() const { return job_.pixels; }  // RGBA
   const std::vector<float>& referenceDyes() const { return job_.dyes; }
-  const GrainModel& grain() const { return grain_; }
+  const GrainModel& grain() const { return films_.at(kNight)->grain; }
   void setPreviewGrain(bool on) {
     previewGrain_ = on;
     for (Preview& v : previews_) v.negativeKey = v.pixelsKey = "";
@@ -110,7 +114,7 @@ class Darkroom {
   const std::vector<uint8_t>& pixels() const { return previews_[shown_].pixels; }  // RGBA
   const std::vector<float>& layers() const { return previews_[shown_].light.layers; }
   const std::vector<float>& negative() const { return previews_[shown_].negative; }
-  const Engine& engine() const { return engine_; }
+  const Engine& engine() const { return films_.at(kNight)->engine; }
   const Decoded& decoded() const { return decoded_; }
 
  private:
@@ -126,7 +130,14 @@ class Darkroom {
     std::vector<float> coarse, negative;
     std::vector<uint8_t> pixels;  // RGBA
   };
+  struct Film {
+    explicit Film(Engine e) : engine(std::move(e)), grain(engine.profiles()) {}
+    Engine engine;
+    GrainModel grain;
+    std::shared_ptr<const SpectralLight> spectral;  // built with the first photograph; tile helpers never need it
+  };
   struct Job {
+    const Film* film = nullptr;
     FrameJob frame;
     Region region;
     int tiles = 0, columns = 0, tileSide = 0;
@@ -138,11 +149,9 @@ class Darkroom {
   Preview& developPreview(const Recipe& r, int longEdge, Json& computed);
   void prepareFineTransform(const Recipe& r, bool negative);
   void buildLayers(const Recipe& r, Light& light);
-  void scatter(Light& light) const;
-  void couple(Light& light) const;
-  Engine engine_;
-  GrainModel grain_;
-  std::shared_ptr<const SpectralLight> spectral_;  // built with the first photograph; tile helpers never need it
+  Film& filmOf(const Recipe& r);
+  std::map<std::string, std::shared_ptr<Film>> films_;  // shared by copies
+  std::map<std::string, std::function<Engine()>> waiting_;  // films not built yet
   Decoded decoded_;
   Scene scene_;
   std::vector<float> otherRgb_;  // the picture with noise reduced while scene_ holds it as recorded, or the other way round
@@ -154,7 +163,7 @@ class Darkroom {
   Light full_;
   Job job_;
   bool previewGrain_ = true;
-  std::string tableProcess_;
+  std::string tableKey_;
   PrintTransform table_;
   std::string markKey_;
   PrintTransform markTransform_;

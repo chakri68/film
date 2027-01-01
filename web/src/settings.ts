@@ -1,4 +1,4 @@
-import { ENGINE, RECIPE_MARK, type Recipe } from "./recipe";
+import { ENGINE, filmOf, isVivid, RECIPE_MARK, type Recipe } from "./recipe";
 
 export const signed = (v: number, digits: number) => (Math.abs(v) < 1e-9 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`);
 export const stops = (v: number) => {
@@ -8,9 +8,10 @@ export const stops = (v: number) => {
 export const third = (v: number) => Math.round(v * 3) / 3;
 export const sixth = (v: number) => Math.round(v * 6) / 6; // holds both the thirds of the slider's past and the halves of a test strip
 
-export const STOCK = [["night-500t@1", "Natural"], ["night-500t-vivid@1", "Vivid"]] as const;
+export const FILM = [["night-500t", "Night 500T"], ["day-160d", "Day 160D"]] as const;
+export const COLOUR = [["natural", "Natural"], ["vivid", "Vivid"]] as const;
 export const NOISE = [["estimated", "Reduce"], ["measured", "As recorded"]] as const;
-export const LIGHT = [["tungsten", "Tungsten film"], ["as-shot", "Match camera"]] as const;
+export const LIGHT = [["film", "As the film sees it"], ["as-shot", "Match camera"]] as const;
 export const HIGHLIGHTS = [["estimated", "Estimate"], ["measured", "As recorded"]] as const;
 export const DEVELOPMENT = [["pull-one", "Pull 1"], ["normal", "Normal"], ["push-one", "Push 1"]] as const;
 export const DISPLAY = [["display-optimised", "Screen"], ["print-proof", "Paper proof"]] as const;
@@ -28,8 +29,9 @@ export function fileNote(r: Recipe, whole: boolean) {
 const named = (options: readonly (readonly [string, string])[], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 
 const describe = (r: Recipe): [string, string][] => [
-  ["Film", named(STOCK, r.stock)],
-  ["Light", named(LIGHT, r.source.balance)],
+  ["Film", named(FILM, filmOf(r))],
+  ["Colour", named(COLOUR, isVivid(r) ? "vivid" : "natural")],
+  ["Light", named(LIGHT, r.source.balance === "as-shot" ? "as-shot" : "film")],
   ["Clipped highlights", named(HIGHLIGHTS, r.reconstruction.highlights)],
   ["Camera noise", named(NOISE, r.reconstruction.noise ?? "measured")],
   ["Highlight limit", `${r.reconstruction.maxExtensionEV} EV`],

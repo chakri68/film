@@ -45,15 +45,19 @@ static void writePicture(const char* path, const std::vector<uint8_t>& rgba, int
 int main(int argc, char** argv) try {
   const std::string cmd = argc > 2 ? argv[1] : "";
   if (cmd == "validate") {
-    auto problems = validateProfiles(readProfileDir(argv[2]), true);
+    std::vector<std::string> problems;
+    for (auto& stock : {kNight, kDay})
+      for (auto& p : validateProfiles(readProfileDir(argv[2]), true, stock)) problems.push_back(p);
     for (auto& p : problems) std::cout << p << "\n";
     std::cout << (problems.empty() ? "Profiles are valid.\n" : "");
     return !problems.empty();
   }
   if (cmd == "calibrate") {
-    Calibration c = Engine::calibrate(loadProfiles(readProfileDir(argv[2])));
-    std::ofstream(std::filesystem::path(argv[2]) / "print-calibration.json") << calibrationToJson(c).dump(1) << "\n";
-    std::cout << calibrationToJson(c).dump(1) << "\n";
+    for (auto& stock : {kNight, kDay}) {
+      const Json c = calibrationToJson(Engine::calibrate(loadProfiles(readProfileDir(argv[2]), false, stock)), stock);
+      std::ofstream(std::filesystem::path(argv[2]) / calibrationFile(stock)) << c.dump(1) << "\n";
+      std::cout << c.dump(1) << "\n";
+    }
     return 0;
   }
   if (cmd == "wedge") {
@@ -61,7 +65,7 @@ int main(int argc, char** argv) try {
     return 0;
   }
   if ((cmd == "print" || cmd == "negative") && argc > 6) {
-    Darkroom d(load(argv[2]));
+    Darkroom d(readProfileDir(argv[2]));
     openInto(d, argv[3]);
     std::ifstream rin(argv[4]);
     const bool table = cmd == "negative";  // as it looks on a light table
@@ -71,7 +75,7 @@ int main(int argc, char** argv) try {
     return 0;
   }
   if (cmd == "marks" && argc > 5) {  // where detail is missing, as shares of the frame
-    Darkroom d(load(argv[2]));
+    Darkroom d(readProfileDir(argv[2]));
     openInto(d, argv[3]);
     std::ifstream rin(argv[4]);
     const Json recipe = Json::parse(rin);
@@ -83,7 +87,7 @@ int main(int argc, char** argv) try {
     return 0;
   }
   if (cmd == "reference" && argc > 6) {  // simulated grain; the whole frame unless X Y W H are given, and the print unless "negative" follows
-    Darkroom d(load(argv[2]));
+    Darkroom d(readProfileDir(argv[2]));
     openInto(d, argv[3]);
     std::ifstream rin(argv[4]);
     ReferenceOptions options;

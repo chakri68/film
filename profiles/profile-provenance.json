@@ -226,6 +226,146 @@
     "source": "Solver residual",
     "rights": "original to this project"
    }
+  ],
+  "day-160d.json": [
+   {
+    "path": "/wavelengths",
+    "class": "assumed",
+    "units": "nm",
+    "uncertainty": "not quantified",
+    "source": "Grid set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/balance",
+    "class": "artistic",
+    "units": "K",
+    "uncertainty": "not quantified",
+    "source": "Nominal daylight design balance, as a black body",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/sensitivity",
+    "class": "assumed",
+    "units": "relative, energy, linear",
+    "uncertainty": "not quantified",
+    "source": "Authored Gaussian lobes, widths and peaks tuned for surface colour",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/curves",
+    "class": "artistic",
+    "units": "log10 exposure relative to 18% grey; dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored toe-line-shoulder function",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/usableLogH",
+    "class": "assumed",
+    "units": "log10 exposure",
+    "uncertainty": "not quantified",
+    "source": "Read from the authored curves",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/dye",
+    "class": "assumed",
+    "units": "density per unit dye amount",
+    "uncertainty": "not quantified",
+    "source": "Authored net lobes including loss of masking coupler, tuned for surface colour",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/base",
+    "class": "assumed",
+    "units": "density",
+    "uncertainty": "not quantified",
+    "source": "Authored base plus orange mask",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/scatter",
+    "class": "assumed",
+    "units": "um; share of exposure",
+    "uncertainty": "not quantified",
+    "source": "Authored smaller than in Night 500T, as for a still film with stronger halation protection. Not measured",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/vivid",
+    "class": "artistic",
+    "units": "share of the log exposure difference",
+    "uncertainty": "not quantified",
+    "source": "As chosen for Night 500T",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/grain",
+    "class": "artistic",
+    "units": "quanta; um; dye amount x um^2; log-normal sigma",
+    "uncertainty": "not quantified",
+    "source": "Night 500T with 0.85 of the radius and 0.45 of the dye per grain, for a slower film. Not a measured granularity",
+    "rights": "original to this project"
+   }
+  ],
+  "print-calibration-day-160d.json": [
+   {
+    "path": "/aimReflectance",
+    "class": "artistic",
+    "units": "fraction of paper white",
+    "uncertainty": "not quantified",
+    "source": "Aim set by the specification",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/exposureLog10",
+    "class": "fitted",
+    "units": "log10",
+    "uncertainty": "solver residual only",
+    "source": "Solved by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/filterCMY",
+    "class": "fitted",
+    "units": "density",
+    "uncertainty": "solver residual only",
+    "source": "Solved by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/paperWhiteXYZ",
+    "class": "fitted",
+    "units": "XYZ, perfect diffuser Y = 1",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/paperBlackXYZ",
+    "class": "fitted",
+    "units": "XYZ, perfect diffuser Y = 1",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/maxDensity",
+    "class": "fitted",
+    "units": "visual density above paper white",
+    "uncertainty": "follows from inputs",
+    "source": "Computed by the engine",
+    "rights": "original to this project"
+   },
+   {
+    "path": "/residual",
+    "class": "fitted",
+    "units": "XYZ",
+    "uncertainty": "exact",
+    "source": "Solver residual",
+    "rights": "original to this project"
+   }
   ]
  }
 }

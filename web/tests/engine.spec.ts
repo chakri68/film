@@ -610,6 +610,45 @@ test("one drag is one step, however long it pauses", async ({ page }) => {
   await expect(page.locator("#undo")).toBeDisabled();
 });
 
+test("the daylight film suits daylight, prints as native, and travels in the recipe", async ({ page }, info) => {
+  await open(page, campfire);
+  const hint = page.locator("#film-hint"), night = await pixelsOf(page, "Current print");
+  await expect(hint).toHaveCount(0);
+  await page.getByText("Day 160D", { exact: true }).click();
+  await expect(hint).toContainText("The camera saw lamplight here.");
+  const day = await savedRecipe(page);
+  expect([day.stock, day.source.balance, day.print.calibration]).toEqual(["day-160d@1", "daylight", "print-calibration-day-160d@1"]);
+  expect(await pixelsOf(page, "Current print")).not.toBe(night);
+  await page.locator(".choice").getByText("Vivid").click();
+  await page.getByText("Match camera").click();
+  await expect(hint).toHaveCount(0);
+  const both = await savedRecipe(page);
+  expect([both.stock, both.source.balance]).toEqual(["day-160d-vivid@1", "as-shot"]);
+  for (let i = 0; i < 3; i++) await page.click("#undo");
+  await savedRecipe(page);
+  await expect.poll(() => pixelsOf(page, "Current print")).toBe(night);
+
+  await page.setInputFiles("#recipe", asFile("day.json", JSON.stringify(day)));
+  await expect(page.getByRole("radio", { name: "Day 160D" })).toBeChecked();
+  expect((await savedRecipe(page)).resolved!.printPixels).toBe(day.resolved!.printPixels);
+  await expect(problem(page)).toHaveCount(0);
+  const mixed = { ...day, source: { ...day.source, balance: "tungsten" } };
+  await page.setInputFiles("#recipe", asFile("mixed.json", JSON.stringify(mixed)));
+  await expect(problem(page)).toContainText("source.balance");
+
+  // Grain is drawn by helpers, which load the film themselves.
+  const file = info.outputPath("recipe.json"), out = info.outputPath("day.ppm");
+  writeFileSync(file, JSON.stringify(day));
+  run("reference", profiles, campfire, file, "16", out, "2000", "1500", "96", "96");
+  const native = readFileSync(out).subarray(-96 * 96 * 3);
+  const mine = await page.evaluate(async (r) => Array.from((await (window as any).darkroomCall({ type: "closeUp", recipe: r, region: [2000, 1500, 96, 96] })).picture.pixels as Uint8ClampedArray), day);
+  let worst = 0;
+  for (let i = 0; i < 96 * 96; i++) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(mine[4 * i + c] - native[3 * i + c]));
+  expect(worst).toBeLessThanOrEqual(1);
+  await open(page, portrait); // taken by day; a new photo starts on the night film
+  await expect(hint).toContainText("The camera saw daylight here. Day 160D is made for it.");
+});
+
 test("missing detail is marked over the print, and what the camera lost stays lost", async ({ page }, info) => {
   await open(page, campfire);
   const plain = await pixelsOf(page, "Current print");
@@ -695,7 +734,7 @@ test("a locked negative stays as it was while others are tried", async ({ page }
   await page.locator(".choice").getByText("Vivid").click();
   await savedRecipe(page);
   await page.click("#lock");
-  await expect(locked.nth(2)).toContainText("film: vivid");
+  await expect(locked.nth(2)).toContainText("colour: vivid");
   await locked.nth(0).click();
   const proof = await savedRecipe(page);
   expect([proof.render.display, proof.stock, proof.resolved!.print]).toEqual(["print-proof", first.stock, first.resolved!.print]);

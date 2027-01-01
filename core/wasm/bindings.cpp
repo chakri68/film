@@ -24,8 +24,7 @@ const char* guarded(F f) {
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* dk_load_profiles(const char* json) {
   return guarded([&] {
-    Files f = Json::parse(json).get<Files>();
-    room = std::make_unique<Darkroom>(Engine(loadProfiles(f, true), calibrationFromJson(f.at("print-calibration.json"))));
+    room = std::make_unique<Darkroom>(Json::parse(json).get<Files>());
     return Json{{"ok", true}};
   });
 }

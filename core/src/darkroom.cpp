@@ -78,11 +78,13 @@ Recipe parseRecipe(const Json& j) {
   choice(j, "", "fit", {"contain"});
   choice(j, "print", "paper", {"colour-paper@1"});
   choice(j, "print", "enlarger", {"enlarger@1"});
-  choice(j, "print", "calibration", {"print-calibration@1"});
   choice(j, "print", "view", {"D50"});
   Recipe r;
-  r.stock = choice(j, "", "stock", {"night-500t@1", "night-500t-vivid@1"});
-  r.asShot = choice(j, "source", "balance", {"tungsten", "as-shot"}) == "as-shot";
+  r.stock = choice(j, "", "stock", {"night-500t@1", "night-500t-vivid@1", "day-160d@1", "day-160d-vivid@1"});
+  r.film = r.stock.rfind(kDay, 0) == 0 ? kDay : kNight;
+  r.vivid = r.stock.find("-vivid@") != std::string::npos;
+  choice(j, "print", "calibration", {r.film == kDay ? "print-calibration-day-160d@1" : "print-calibration@1"});
+  r.asShot = choice(j, "source", "balance", {r.film == kDay ? "daylight" : "tungsten", "as-shot"}) == "as-shot";
   r.estimated = choice(j, "reconstruction", "highlights", {"estimated", "measured"}) == "estimated";
   if (j["reconstruction"].contains("noise")) r.quiet = choice(j, "reconstruction", "noise", {"estimated", "measured"}) == "estimated";
   r.maxExtensionEV = number(j, "reconstruction", "maxExtensionEV", 0, 6);
@@ -103,6 +105,22 @@ Recipe parseRecipe(const Json& j) {
   }
   r.display = choice(j, "render", "display", {"display-optimised", "print-proof"}) == "print-proof" ? Display::Proof : Display::Optimised;
   return r;
+}
+
+namespace {
+Engine engineFor(const Files& f, const std::string& stock) { return Engine(loadProfiles(f, true, stock), calibrationFromJson(f.at(calibrationFile(stock)))); }
+}  // namespace
+Darkroom::Darkroom(const Files& profiles) : Darkroom(engineFor(profiles, kNight)) {
+  waiting_[kDay] = [profiles] { return engineFor(profiles, kDay); };
+}
+Darkroom::Film& Darkroom::filmOf(const Recipe& r) {
+  auto& film = films_[r.film];
+  if (!film) {
+    if (!waiting_.count(r.film)) throw std::runtime_error("This film is not loaded.");
+    film = std::make_shared<Film>(waiting_[r.film]());
+    waiting_.erase(r.film);
+  }
+  return *film;
 }
 
 Json Darkroom::open(const uint8_t* data, size_t size) {
@@ -154,6 +172,8 @@ void Darkroom::setScene(Scene s, std::string id) {
 }
 
 void Darkroom::buildLayers(const Recipe& r, Light& light) {
+  Film& film = filmOf(r);
+  const Engine& engine = film.engine;
   const int width = light.width, height = light.height;
   auto& layers = light.layers;
   // Area average of camera RGB, with any estimated highlights in place of clipped values.
@@ -200,25 +220,23 @@ void Darkroom::buildLayers(const Recipe& r, Light& light) {
   light.addedEnergy = before > 0 ? after / before - 1 : 0;
 
   Mat m = scene_.toXyz;
-  if (r.asShot) m = multiply(adaptation(multiply(scene_.toXyz, scene_.neutral), engine_.balanceWhite()), m);
+  if (r.asShot) m = multiply(adaptation(multiply(scene_.toXyz, scene_.neutral), engine.balanceWhite()), m);
   float k[3][3];
   const double gain = std::exp2(scene_.baselineEV);
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) k[i][j] = float(m[i][j] * gain);
-  if (!spectral_) spectral_ = std::make_shared<SpectralLight>(engine_);
+  if (!film.spectral) film.spectral = std::make_shared<SpectralLight>(engine);
   size_t outside = 0;
   for (size_t i = 0; i < layers.size(); i += 3) {
     const float a = layers[i], b = layers[i + 1], c = layers[i + 2];
     const float xyz[3] = {k[0][0] * a + k[0][1] * b + k[0][2] * c, k[1][0] * a + k[1][1] * b + k[1][2] * c, k[2][0] * a + k[2][1] * b + k[2][2] * c};
-    outside += !spectral_->apply(xyz, &layers[i]);
+    outside += !film.spectral->apply(xyz, &layers[i]);
   }
   light.outsideShare = double(outside) / (layers.size() / 3);
 }
 
-void Darkroom::scatter(Light& light) const {
-  const int width = light.width, height = light.height;
-  auto& layers = light.layers;
-  const Profiles& p = engine_.profiles();
+namespace {
+void scatter(const Profiles& p, int width, int height, std::vector<float>& layers) {
   const double um = gateMm(width, height)[0] * 1000 / width;
   const size_t n = size_t(width) * height;
   std::vector<float> direct(n), halo;
@@ -234,21 +252,18 @@ void Darkroom::scatter(Light& light) const {
 
 // A named experiment, not a measured effect: where one layer is exposed more than the others, it holds them back as
 // it develops. Done on exposure, so greys, tone curves and grain stay those of the stock. Fades out towards black.
-void Darkroom::couple(Light& light) const {
-  const float k = float(engine_.profiles().vividCoupling);
-  for (size_t i = 0; i < light.layers.size(); i += 3) {
-    float* v = &light.layers[i];
+void couple(float k, std::vector<float>& layers) {
+  for (size_t i = 0; i < layers.size(); i += 3) {
+    float* v = &layers[i];
     float l[3], mean = 0;
     for (int c = 0; c < 3; ++c) mean += (l[c] = std::log(std::max(v[c], 0.f) + 1e-3f)) / 3;
     for (int c = 0; c < 3; ++c) v[c] *= std::exp(k * (l[c] - mean));
   }
 }
-
-namespace {
 std::string extensionKey(const std::string& scene, const Recipe& r) {
   return scene + (r.quiet ? "|quiet" : "") + (r.estimated ? "|est" + Json(r.maxExtensionEV).dump() : "|meas");
 }
-std::string lightKey(const std::string& scene, const Recipe& r) { return extensionKey(scene, r) + (r.asShot ? "|as-shot" : "|tungsten") + "|" + r.stock; }
+std::string lightKey(const std::string& scene, const Recipe& r) { return extensionKey(scene, r) + (r.asShot ? "|as-shot" : "|" + std::string(r.film == kDay ? "daylight" : "tungsten")) + "|" + r.stock; }
 }  // namespace
 
 Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
@@ -270,8 +285,9 @@ Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
     light.key = "";
     light.width = w, light.height = h;
     buildLayers(r, light);
-    scatter(light);
-    if (r.stock == "night-500t-vivid@1") couple(light);
+    const Profiles& p = filmOf(r).engine.profiles();
+    scatter(p, w, h, light.layers);
+    if (r.vivid) couple(float(p.vividCoupling), light.layers);
     light.key = key;
     computed.push_back("light");
   }
@@ -283,6 +299,8 @@ std::string negativeIdentity(const std::string& scene, const Recipe& r) { return
 }  // namespace
 
 Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json& computed) {
+  const Engine& engine = filmOf(r).engine;
+  const GrainModel& grain = filmOf(r).grain;
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
   Preview& v = previews_[longEdge > kMovingEdge];
@@ -292,7 +310,7 @@ Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json&
   const std::vector<float>& layers = v.light.layers;
   const std::string negativeKey = negativeIdentity(sceneId_, r) + "|" + size + "|" + std::to_string(r.seed);
   if (negativeKey != v.negativeKey) {
-    const Preset& preset = engine_.profiles().presets.at(r.process);
+    const Preset& preset = engine.profiles().presets.at(r.process);
     constexpr int kSteps = 4096;
     std::array<std::vector<float>, 3> table;
     float lo[3], scaleT[3];
@@ -308,10 +326,10 @@ Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json&
     // How much the dye varies from pixel to pixel, from the grains that share one.
     std::array<std::vector<float>, 3> spread;
     if (previewGrain_) {
-      const double pitch = gateMm(w, h)[0] * 1000 / w, lens = engine_.profiles().lensSigmaUm;
-      if (const std::string key = size + "|" + std::to_string(r.seed); key != v.coarseKey) {
+      const double pitch = gateMm(w, h)[0] * 1000 / w, lens = engine.profiles().lensSigmaUm;
+      if (const std::string key = size + "|" + std::to_string(r.seed) + r.film; key != v.coarseKey) {
         std::array<double, 3> sigma;
-        for (int c = 0; c < 3; ++c) sigma[c] = std::hypot(lens, grain_.cloudSigma(c, "normal"));
+        for (int c = 0; c < 3; ++c) sigma[c] = std::hypot(lens, grain.cloudSigma(c, "normal"));
         v.coarse = coarseGrain(r.seed, w, h, pitch, sigma);
         v.coarseKey = key;
       }
@@ -321,7 +339,7 @@ Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json&
         spread[c].resize(kSteps + 2);
         float a = 0;
         for (int i = 0; i <= kSteps; i += kEvery) {
-          const float b = float(std::sqrt(grain_.variance(c, curve.start() + (curve.end() - curve.start()) * i / kSteps, r.process)) / pitch);
+          const float b = float(std::sqrt(grain.variance(c, curve.start() + (curve.end() - curve.start()) * i / kSteps, r.process)) / pitch);
           for (int k = 0; i && k < kEvery; ++k) spread[c][i - kEvery + k] = a + (b - a) * k / kEvery;
           a = b;
         }
@@ -347,17 +365,19 @@ Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json&
 
 Json Darkroom::lightTable(const Json& recipe, int longEdge) {
   const Recipe r = parseRecipe(recipe);
+  const Engine& engine = filmOf(r).engine;
   Json computed;
   const Preview& v = developPreview(r, longEdge, computed);
-  if (r.process != tableProcess_) table_ = engine_.lightTableTransform(r.process), tableProcess_ = r.process;
+  if (const std::string key = r.film + r.process; key != tableKey_) table_ = engine.lightTableTransform(r.process), tableKey_ = key;
   tablePixels_.resize(v.negative.size() / 3 * 4);
   table_.apply(v.negative.data(), tablePixels_.data(), v.light.width, v.light.height);
   return {{"width", v.light.width}, {"height", v.light.height}, {"negativePixels", v.negativePixels}, {"computed", computed},
-          {"bareFilm", engine_.display(engine_.lightTable(engine_.profiles().presets.at(r.process).fogDye), Display::Proof)}};
+          {"bareFilm", engine.display(engine.lightTable(engine.profiles().presets.at(r.process).fogDye), Display::Proof)}};
 }
 
 Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   const Recipe r = parseRecipe(recipe);
+  const Engine& engine = filmOf(r).engine;
   const auto start = std::chrono::steady_clock::now();
   Json computed;
   Preview& v = developPreview(r, longEdge, computed);
@@ -365,9 +385,9 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   const int w = v.light.width, h = v.light.height;
   const std::string identity = negativeIdentity(sceneId_, r);
   const std::string printSettings = Json({r.printEV, r.cmy}).dump(), mode = r.display == Display::Proof ? "proof" : "optimised";
-  const std::string transformKey = printSettings + mode + r.process + (draft ? "draft" : "");
+  const std::string transformKey = r.film + printSettings + mode + r.process + (draft ? "draft" : "");
   if (transformKey != transformKey_) {
-    transform_ = engine_.printTransform(r.printEV, r.cmy, r.display, r.process, draft ? 21 : 33);
+    transform_ = engine.printTransform(r.printEV, r.cmy, r.display, r.process, draft ? 21 : 33);
     transformKey_ = transformKey;
   }
   if (const std::string key = v.negativeKey + "|" + transformKey; key != v.pixelsKey) {
@@ -413,17 +433,18 @@ Json Darkroom::marks(const Json& recipe, int longEdge) {
   constexpr float kWhite = 252 / 255.f, kBlack = 3 / 255.f;
   constexpr double kClippedShare = 0.25;  // of the camera's pixels behind one preview pixel, so small lamps still count
   const Recipe r = parseRecipe(recipe);
+  const Engine& engine = filmOf(r).engine;
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
   Light& stage = previews_[longEdge > kMovingEdge].light;
   prepareLight(r, longEdge, stage);
   const int w = stage.width, h = stage.height;
   // Judged by the screen view, which spreads the paper's range from black to white, whichever view is chosen.
-  if (const std::string key = Json({r.printEV, r.cmy, r.process}).dump(); key != markKey_) {
-    markTransform_ = engine_.printTransform(r.printEV, r.cmy, Display::Optimised, r.process);
+  if (const std::string key = r.film + Json({r.printEV, r.cmy, r.process}).dump(); key != markKey_) {
+    markTransform_ = engine.printTransform(r.printEV, r.cmy, Display::Optimised, r.process);
     markKey_ = key;
   }
-  const Preset& preset = engine_.profiles().presets.at(r.process);
+  const Preset& preset = engine.profiles().presets.at(r.process);
   constexpr int kSteps = 2048;
   std::array<std::vector<float>, 3> dye;
   float lo[3], scale[3];
@@ -464,6 +485,7 @@ Json Darkroom::marks(const Json& recipe, int longEdge) {
 
 Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
   const Recipe r = parseRecipe(recipe);
+  const Engine& engine = filmOf(r).engine;
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
   if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw std::runtime_error("The spot is outside the print.");
@@ -482,11 +504,11 @@ Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
   for (int j = sy0; j < sy1; ++j)
     for (int i = sx0; i < sx1; ++i) lost += scene_.clip[size_t(j) * scene_.width + i] != 0;
 
-  const Preset& preset = engine_.profiles().presets.at(r.process);
-  const Curves& paperCurves = engine_.profiles().paperCurves;
-  const Vec3 dye = engine_.develop(light, r.exposureEV, r.process);
-  const PrintTrace print = engine_.trace(dye, r.printEV, r.cmy);
-  const Vec3 zero = engine_.trace(engine_.develop({1, 1, 1}, 0, "normal"), 0, {0, 0, 0}).logH;  // mid grey, standard print
+  const Preset& preset = engine.profiles().presets.at(r.process);
+  const Curves& paperCurves = engine.profiles().paperCurves;
+  const Vec3 dye = engine.develop(light, r.exposureEV, r.process);
+  const PrintTrace print = engine.trace(dye, r.printEV, r.cmy);
+  const Vec3 zero = engine.trace(engine.develop({1, 1, 1}, 0, "normal"), 0, {0, 0, 0}).logH;  // mid grey, standard print
   Vec3 stops{}, paperStops{};
   Json filmPlace = Json::array(), paperPlace = Json::array();
   for (int c = 0; c < 3; ++c) {
@@ -498,7 +520,7 @@ Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
           {"light", stops},
           {"film", {{"dye", dye}, {"place", filmPlace}}},
           {"paper", {{"light", paperStops}, {"dye", print.dye}, {"place", paperPlace}}},
-          {"print", {{"brightness", print.xyz[1] / engine_.calibration().paperWhiteXYZ[1]}, {"rgb", engine_.display(print.xyz, r.display)}}},
+          {"print", {{"brightness", print.xyz[1] / engine.calibration().paperWhiteXYZ[1]}, {"rgb", engine.display(print.xyz, r.display)}}},
           {"curves", {{"film", drawn(preset.curves, {0, 0, 0}, preset.fogDye)}, {"paper", drawn(paperCurves, zero, {0, 0, 0})}}}};
 }
 
@@ -533,6 +555,7 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   job_ = {};
   const Json computed = prepareLight(r, longEdge, full_);
   Job job;
+  job.film = &filmOf(r);
   const double enlarge = std::max(1.0, double(longEdge) / source);
   FrameJob& f = job.frame;
   f = {r, options, int(std::lround(full_.width * enlarge)), int(std::lround(full_.height * enlarge)), full_.width, full_.height};
@@ -555,9 +578,10 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
           {"light", {full_.width, full_.height}}, {"umPerPixel", pitch}, {"samples", s}, {"seed", r.seed}, {"computed", computed}};
 }
 void Darkroom::prepareFineTransform(const Recipe& r, bool negative) {
-  const std::string key = negative ? "negative|" + r.process : Json({r.printEV, r.cmy, r.process, r.display == Display::Proof}).dump();
+  const Engine& engine = filmOf(r).engine;
+  const std::string key = r.film + (negative ? "negative|" + r.process : Json({r.printEV, r.cmy, r.process, r.display == Display::Proof}).dump());
   if (key != fineTransformKey_) {
-    fineTransform_ = negative ? engine_.lightTableTransform(r.process, 65) : engine_.printTransform(r.printEV, r.cmy, r.display, r.process, 65);
+    fineTransform_ = negative ? engine.lightTableTransform(r.process, 65) : engine.printTransform(r.printEV, r.cmy, r.display, r.process, 65);
     fineTransformKey_ = key;
   }
 }
@@ -573,7 +597,7 @@ TilePatch Darkroom::referencePatch(int index) const {
   t.width = std::min(job_.tileSide, region.x + region.width - t.x), t.height = std::min(job_.tileSide, region.y + region.height - t.y);
   // Enough light for the blur, the largest grain and one film cell.
   const double pitch = gateMm(job.width, job.height)[0] * 1000 / job.width, lightPitch = gateMm(full_.width, full_.height)[0] * 1000 / full_.width;
-  const double reach = 3.5 * engine_.profiles().lensSigmaUm + 3 * pitch + grain_.maxRadius() + kGrainCellUm + 2 * lightPitch;
+  const double reach = 3.5 * job_.film->engine.profiles().lensSigmaUm + 3 * pitch + job_.film->grain.maxRadius() + kGrainCellUm + 2 * lightPitch;
   auto from = [&](int v) { return std::max(0, int(std::floor((v * pitch - reach) / lightPitch))); };
   auto to = [&](int v, int most) { return std::min(most, int(std::ceil((v * pitch + reach) / lightPitch))); };
   Region& l = patch.light;
@@ -600,10 +624,11 @@ void Darkroom::renderReferenceTile(int index) {
 void Darkroom::beginPatches(const Json& recipe, int width, int height, int lightWidth, int lightHeight, ReferenceOptions options) {
   const Recipe r = parseRecipe(recipe);
   job_ = {};
+  job_.film = &filmOf(r);
   job_.frame = {r, options, width, height, lightWidth, lightHeight};
   prepareFineTransform(r, options.negative);
 }
-TileImage Darkroom::renderPatch(const TilePatch& patch) const { return renderTile(engine_.profiles(), grain_, fineTransform_, job_.frame, patch); }
+TileImage Darkroom::renderPatch(const TilePatch& patch) const { return renderTile(job_.film->engine.profiles(), job_.film->grain, fineTransform_, job_.frame, patch); }
 
 TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch) {
   static const Decode decode;

@@ -36,6 +36,7 @@ export interface Manifest {
   camera?: { make: string; model: string; iso: number };
   sizes: { oriented: [number, number] };
   clipping: { fraction: number[] };
+  balance?: { present: boolean; estimatedKelvin: number }; // of the light, as the camera judged it
   warnings: string[];
   [key: string]: unknown;
 }

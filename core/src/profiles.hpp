@@ -61,10 +61,13 @@ struct Profiles {
   Curves paperCurves;
 };
 
+// Films go by the names of their files. Each has a print calibration of its own.
+inline const std::string kNight = "night-500t", kDay = "day-160d";
+std::string calibrationFile(const std::string& stock);
 // Every problem found, each naming the file and field. Empty means valid.
-std::vector<std::string> validateProfiles(const Files& files, bool requireCalibration);
+std::vector<std::string> validateProfiles(const Files& files, bool requireCalibration, const std::string& stock = kNight);
 // Throws std::runtime_error listing the problems when the set is invalid.
-Profiles loadProfiles(const Files& files, bool requireCalibration = false);
+Profiles loadProfiles(const Files& files, bool requireCalibration = false, const std::string& stock = kNight);
 Calibration calibrationFromJson(const Json& j);
-Json calibrationToJson(const Calibration& c);
+Json calibrationToJson(const Calibration& c, const std::string& stock = kNight);
 }  // namespace darkroom
