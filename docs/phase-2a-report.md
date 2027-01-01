@@ -67,7 +67,7 @@ These tests had no noise and no clipping. Opening a RAW file takes about 0.1 s l
 
 ## Limits
 
-- The print still goes through a sampled table (65³ here, 33³ in the preview). Light is covered in `phase-2b-light.md`. The inspector is not built.
+- The print still goes through a sampled table (65³ here, 33³ in the preview). Light is covered in `phase-2b-light.md`. The inspector came later, see `inspector.md`.
 - Grains have no depth in the emulsion, and the layers do not influence each other.
 - The enlarger blur is applied to dye instead of light, which is close for small differences only.
 - Full-size files are 8-bit PNG without an embedded profile. 16-bit TIFF is not built.

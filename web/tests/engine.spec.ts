@@ -402,6 +402,67 @@ test("close-ups compare too, and swapping them needs no new work", async ({ page
   expect([await pixelsOf(page, "Kept close-up with grain"), await pixelsOf(page, "Close-up with grain")]).toEqual([now, kept]);
 });
 
+test("the inspector follows the spot, the settings and the print", async ({ page }) => {
+  await open(page, campfire);
+  const before = await call(page, { type: "render", recipe: await savedRecipe(page), longEdge: 1024, draft: false });
+  await page.click("#inspect");
+  const panel = page.getByRole("region", { name: "Inspector" }), print = page.getByLabel("Current print");
+  const rgb = async () => (await page.locator("#spot-rgb").innerText()).match(/\d+/g)!.map(Number);
+  await expect(panel.locator("tbody tr")).toHaveCount(3);
+  // A bright stretch of ground, then the dark corner.
+  const box = (await print.boundingBox())!;
+  const go = (x: number, y: number) => page.mouse.click(box.x + x * box.width, box.y + y * box.height);
+  const shown = (x: number, y: number) =>
+    print.evaluate((c: HTMLCanvasElement, [x, y]) => {
+      const d = c.getContext("2d")!.getImageData(Math.floor(x * c.width) - 2, Math.floor(y * c.height) - 2, 5, 5).data;
+      return [0, 1, 2].map((k) => d.reduce((sum, v, i) => sum + (i % 4 === k ? v / 25 : 0), 0));
+    }, [x, y]);
+  for (const [x, y] of [[0.5, 0.85], [0.95, 0.95], [0.3, 0.15]]) {
+    const last = await page.locator("#spot-rgb").innerText();
+    await go(x, y);
+    await expect(page.locator("#spot-rgb")).not.toHaveText(last);
+    const read = await rgb(), want = await shown(x, y);
+    read.forEach((v, c) => expect(Math.abs(v - want[c])).toBeLessThan(14)); // the print has grain and detail within the spot
+  }
+  await expect(page.getByLabel("Close-up with grain")).toHaveCount(0);
+  // Dragging and the arrow keys move it.
+  const marker = page.locator(".marker"), at = () => marker.evaluate((m) => parseFloat((m as HTMLElement).style.left));
+  await page.mouse.move(box.x + 0.3 * box.width, box.y + 0.5 * box.height);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 0.6 * box.width, box.y + 0.5 * box.height, { steps: 5 });
+  await page.mouse.up();
+  expect(await at()).toBeCloseTo(60, 0);
+  await print.focus();
+  await page.keyboard.press("ArrowLeft");
+  expect(await at()).toBeLessThan(59.8);
+  // More print exposure leaves the negative alone. More film exposure does not.
+  const column = (n: number) => panel.locator(`tbody td:nth-child(${n})`).allInnerTexts();
+  // The table shows what the engine reads under the marker, once it has caught up.
+  const spot = await marker.evaluate((m) => [(m as HTMLElement).style.left, (m as HTMLElement).style.top].map((v) => parseFloat(v) / 100));
+  const engine = (await call(page, { type: "inspect", recipe: await savedRecipe(page), longEdge: 1024, at: spot })).spot;
+  const inStops = (v: number) => `${v < -0.05 ? "−" : v > 0.05 ? "+" : ""}${Math.abs(v).toFixed(1)}`;
+  const light = engine.light.map(inStops), negative = engine.film.dye.map((v: number) => v.toFixed(2)), paper = engine.paper.light.map(inStops);
+  await expect.poll(async () => [await column(2), await column(3), await column(4)]).toEqual([light, negative, paper]);
+  await slide(page, "print-exposure", 3);
+  await expect.poll(() => column(4)).not.toEqual(paper);
+  expect([await column(2), await column(3)]).toEqual([light, negative]);
+  await slide(page, "exposure", 3);
+  await expect.poll(() => column(3)).not.toEqual(negative);
+  await page.getByText("What is approximate here").click();
+  await expect(panel).toContainText("Grain pattern 84217");
+  // Only looking: the same recipe still gives the same print, and Escape returns to it.
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await page.click("#undo"), await page.click("#undo");
+  const after = await call(page, { type: "render", recipe: await savedRecipe(page), longEdge: 1024, draft: false });
+  expect(after.render.printPixels).toBe(before.render.printPixels);
+  // A click on the print opens a close-up again, and that closes the inspector.
+  await page.click("#inspect");
+  await page.click("#close-up");
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByLabel("Close-up with grain")).toBeVisible();
+});
+
 test("timing: close-up", async ({ page }, info) => {
   await open(page, campfire);
   const r = await call(page, { type: "closeUp", recipe: freshRecipe(), region: [1700, 1300, 512, 512] });

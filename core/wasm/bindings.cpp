@@ -55,6 +55,14 @@ EMSCRIPTEN_KEEPALIVE const char* dk_render(const char* recipe, int longEdge, int
     return r;
   });
 }
+EMSCRIPTEN_KEEPALIVE const char* dk_inspect(const char* recipe, int longEdge, double x, double y) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    Json r = room->inspect(Json::parse(recipe), longEdge, x, y);
+    r["ok"] = true;
+    return r;
+  });
+}
 // One engine holds the photograph and hands out patches of light; helpers turn them into tiles.
 EMSCRIPTEN_KEEPALIVE const char* dk_job_begin(const char* recipe, int longEdge, int x, int y, int width, int height, int samples) {
   return guarded([&] {

@@ -24,6 +24,39 @@ figcaption strong { color: #dedede; font-weight: 600; }
 footer .row { align-items: center; margin-bottom: 8px; }
 footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 #cancel { flex: 0 0 auto; }
+.sheet { position: relative; display: grid; }
+.inspecting { align-content: safe center; gap: 16px; overflow-y: auto; }
+.easel.inspecting figure:has(figcaption) canvas { max-height: max(200px, calc(100vh - 410px)); }
+.inspecting .sheet canvas { cursor: crosshair; touch-action: none; }
+.marker { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000; pointer-events: none; }
+.inspector { width: 100%; max-width: 940px; display: grid; grid-template-columns: minmax(0, 1fr) 230px 230px; gap: 12px 20px; align-items: start; }
+.inspector p { margin: 0; }
+.reading { display: grid; gap: 8px; }
+.result { display: flex; gap: 12px; align-items: center; }
+.result p { display: grid; font-variant-numeric: tabular-nums; }
+.result span:not(.swatch) { color: #a8a8a8; }
+.swatch { width: 44px; height: 44px; border-radius: 4px; border: 1px solid #4a4a4a; flex: none; }
+.inspector table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
+.inspector th, .inspector td { text-align: right; padding: 3px 0 3px 8px; font-weight: 400; }
+.inspector thead th { color: #a8a8a8; vertical-align: bottom; line-height: 1.25; }
+.inspector th:first-child { text-align: left; padding-left: 0; white-space: nowrap; }
+.inspector tbody tr { border-top: 1px solid #383838; }
+.inspector i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+.curve { gap: 2px; }
+.curve figcaption { order: -1; color: #dedede; }
+.curve svg { width: 100%; max-width: 260px; display: block; overflow: visible; }
+.curve text { fill: #a8a8a8; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.curve .grid { stroke: #404040; }
+.curve polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve circle { stroke: #2b2b2b; stroke-width: 1.5; }
+.curve .dot text { fill: #fff; font-weight: 700; font-size: 9.5px; }
+.inspector details { grid-column: 1 / -1; color: #a8a8a8; font-size: 13px; }
+.inspector summary { cursor: pointer; }
+.inspector ul { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 1180px) {
+  .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reading { grid-column: 1 / -1; }
+}
 .empty { color: #a8a8a8; max-width: 32ch; text-align: center; }
 aside { background: #222; padding: 20px; overflow-y: auto; }
 h1 { font-size: 18px; font-weight: 600; margin: 0; }

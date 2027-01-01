@@ -164,7 +164,7 @@ Vec3 Engine::reflect(const Vec3& a) const {
   for (double& v : xyz) v *= yNorm_ * kStep;
   return xyz;
 }
-Vec3 Engine::printAbsolute(const Vec3& a, double log10E, const Vec3& cmy) const {
+PrintTrace Engine::printAbsolute(const Vec3& a, double log10E, const Vec3& cmy) const {
   Vec3 h{};
   for (int w = 0; w < kBands; ++w) {
     double d = p_.filmBase[w];
@@ -172,11 +172,16 @@ Vec3 Engine::printAbsolute(const Vec3& a, double log10E, const Vec3& cmy) const 
     double light = p_.lamp[w] * transmission(d);
     for (int i = 0; i < 3; ++i) h[i] += light * p_.paperSens[i][w];
   }
-  Vec3 dye{};
-  for (int i = 0; i < 3; ++i) dye[i] = p_.paperCurves[i](log10E + std::log10(std::max(h[i] * kStep * paperNorm_[i], 1e-30)));
-  return reflect(dye);
+  PrintTrace t;
+  for (int i = 0; i < 3; ++i) {
+    t.logH[i] = log10E + std::log10(std::max(h[i] * kStep * paperNorm_[i], 1e-30));
+    t.dye[i] = p_.paperCurves[i](t.logH[i]);
+  }
+  t.xyz = reflect(t.dye);
+  return t;
 }
-Vec3 Engine::printXYZ(const Vec3& a, double ev, const Vec3& cmy) const {
+Vec3 Engine::printXYZ(const Vec3& a, double ev, const Vec3& cmy) const { return trace(a, ev, cmy).xyz; }
+PrintTrace Engine::trace(const Vec3& a, double ev, const Vec3& cmy) const {
   Vec3 f{};
   for (int i = 0; i < 3; ++i) f[i] = cal_.filterCMY[i] + cmy[i];
   return printAbsolute(a, cal_.exposureLog10 + ev * std::log10(2.0), f);
@@ -193,7 +198,7 @@ Calibration Engine::calibrate(const Profiles& profiles) {
   // Unknowns: log exposure, magenta, yellow. Cyan stays at zero because three filters
   // plus exposure would leave neutral density undetermined.
   auto error = [&](const Vec3& u) {
-    Vec3 xyz = e.printAbsolute(grey, u[0], {0, u[1], u[2]}), r{};
+    Vec3 xyz = e.printAbsolute(grey, u[0], {0, u[1], u[2]}).xyz, r{};
     for (int i = 0; i < 3; ++i) r[i] = std::log(xyz[i] / (0.18 * c.paperWhiteXYZ[i]));
     return r;
   };

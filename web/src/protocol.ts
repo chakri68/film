@@ -5,6 +5,8 @@ export type Request =
   | { type: "wedge"; process: string }
   | { type: "open"; file: File }
   | { type: "render"; recipe: Recipe; longEdge: number; draft: boolean }
+  // What happened at one spot of the print, x and y from 0 to 1.
+  | { type: "inspect"; recipe: Recipe; longEdge: number; at: [number, number] }
   // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a PNG.
   | { type: "closeUp"; recipe: Recipe; region: [number, number, number, number]; longEdge?: number }
   | { type: "fullSize"; recipe: Recipe };
@@ -35,6 +37,16 @@ export interface RenderInfo {
   addedLight: number;
   outOfRangeShare: number;
 }
+export type Place = "start" | "straight" | "end"; // part of a characteristic curve
+type Three = [number, number, number]; // red, green and blue layer
+export interface Spot {
+  clipped: number; // share of the spot
+  light: Three; // on the film, in stops from mid grey
+  film: { dye: Three; place: Place[] };
+  paper: { light: Three; dye: Three; place: Place[] };
+  print: { brightness: number; rgb: Three };
+  curves: { film: [number, number][][]; paper: [number, number][][] };
+}
 export interface Progress {
   done: number;
   total: number;
@@ -49,6 +61,7 @@ export interface Reply {
   sha256?: string;
   picture?: Picture;
   render?: RenderInfo;
+  spot?: Spot;
   file?: Blob;
   cancelled?: boolean;
   heapBytes: number; // the engine and its grain helpers

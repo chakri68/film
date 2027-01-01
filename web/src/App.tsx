@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
-import type { Manifest, Picture, Progress, RenderInfo } from "./protocol";
+import { Inspector } from "./Inspector";
+import type { Manifest, Picture, Progress, RenderInfo, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
@@ -54,6 +55,8 @@ export function App() {
   const [keptState, setKeptState] = useState<Progress | "done">();
   const [kept, setKept] = useState<Kept>(); // the print to compare with
   const [strip, setStrip] = useState(false);
+  const [inspecting, setInspecting] = useState<[number, number]>(); // the spot, as fractions of the frame
+  const [spot, setSpot] = useState<Spot>();
   const [history, setHistory] = useState(UNTOUCHED);
   const [exporting, setExporting] = useState<Progress>();
   const closeUpCanvas = useRef<HTMLCanvasElement>(null);
@@ -198,11 +201,49 @@ export function App() {
     };
   }, [closeUp, made, kept]); // info always changes together with made
   useEffect(() => {
-    if (!closeUp && !strip) return;
-    const close = (e: KeyboardEvent) => e.key === "Escape" && (setCloseUp(undefined), setStrip(false));
+    if (!closeUp && !strip && !inspecting) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp, strip]);
+  }, [closeUp, strip, inspecting]);
+  // One way of looking at the print at a time.
+  function view(to: { closeUp?: [number, number]; strip?: boolean; inspecting?: [number, number] }) {
+    setCloseUp(to.closeUp);
+    setStrip(!!to.strip);
+    setInspecting(to.inspecting);
+    if (!to.inspecting) setSpot(undefined);
+  }
+  const looking = !!inspecting;
+  useEffect(() => {
+    if (!looking) return;
+    canvas.current?.focus({ preventScroll: true }); // ready for the arrow keys
+    canvas.current?.scrollIntoView({ block: "nearest" }); // on a phone the button is far below the print
+  }, [looking]);
+  // Readings follow the spot and the finished print. While a setting moves, the last one stays.
+  useEffect(() => {
+    if (!inspecting || !made) return;
+    let current = true;
+    void call({ type: "inspect", recipe: made, longEdge: LONG_EDGE, at: inspecting }).then((r) => {
+      if (!current) return;
+      if (r.spot) setSpot(r.spot);
+      else setProblem(r.error ?? "The spot could not be read.");
+    });
+    return () => {
+      current = false;
+    };
+  }, [inspecting, made]);
+  function point(e: PointerEvent<HTMLCanvasElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const within = (v: number) => Math.min(1, Math.max(0, v));
+    setInspecting([within((e.clientX - box.left) / box.width), within((e.clientY - box.top) / box.height)]);
+  }
+  function nudge(e: KeyPress<HTMLCanvasElement>) {
+    const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+    if (!way || !inspecting || !info) return;
+    e.preventDefault();
+    const pixels = e.shiftKey ? 50 : 5;
+    setInspecting(inspecting.map((v, i) => Math.min(1, Math.max(0, v + (way[i] * pixels) / [info.width, info.height][i]))) as [number, number]);
+  }
 
   // A recipe only applies to the photo it was made from.
   const adopt = useCallback(
@@ -230,6 +271,7 @@ export function App() {
 
   async function openPhoto(file: File) {
     setCloseUp(undefined);
+    setSpot(undefined);
     setStatus("Reading photograph…");
     setProblem("");
     const r = await call({ type: "open", file });
@@ -241,6 +283,7 @@ export function App() {
     setHistory(UNTOUCHED);
     setKept(undefined);
     setStrip(false);
+    setInspecting(undefined);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
     if (awaiting && awaiting.source.sha256 === r.sha256) {
       if (await adopt(awaiting)) return;
@@ -308,12 +351,12 @@ export function App() {
 
   return (
     <main>
-      <section className="easel" aria-label="Print">
+      <section className={inspecting ? "easel inspecting" : "easel"} aria-label="Print">
         {strip && (
           <TestStrip
             recipe={made} onProblem={setProblem}
             onPick={(ev) => {
-              setStrip(false);
+              view({});
               change({ ...recipe, print: { ...print, exposureEV: sixth(ev) } });
             }}
           />
@@ -330,22 +373,31 @@ export function App() {
             </figure>
           )}
           <figure>
-            <canvas
-              ref={canvas} hidden={!!closeUp} aria-label="Current print" role="img" title="Click for a close-up"
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect();
-                if (settled && !busy) setCloseUp([(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height]);
-              }}
-            />
+            <div className="sheet" hidden={!!closeUp}>
+              <canvas
+                ref={canvas} aria-label="Current print" role="img" title={inspecting ? undefined : "Click for a close-up"}
+                tabIndex={inspecting ? 0 : undefined} aria-describedby={inspecting ? "inspect-help" : undefined}
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  if (settled && !busy && !inspecting) view({ closeUp: [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height] });
+                }}
+                onPointerDown={(e) => inspecting && e.button === 0 && (e.currentTarget.setPointerCapture(e.pointerId), point(e))}
+                onPointerMove={(e) => inspecting && e.currentTarget.hasPointerCapture(e.pointerId) && point(e)}
+                onKeyDown={nudge}
+              />
+              {inspecting && <span className="marker" style={{ left: `${inspecting[0] * 100}%`, top: `${inspecting[1] * 100}%` }} />}
+            </div>
             {closeUp && <canvas ref={closeUpCanvas} className="actual" aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />}
-            {(kept || closeUp) && (
+            {(kept || closeUp || inspecting) && (
               <figcaption>
                 {kept && <span id="now-caption"><strong>Now</strong> {apart.map((d) => `${d.label} ${d.b}`).join(", ") || "Change a setting to compare"}</span>}
+                {inspecting && <span id="inspect-help">Click or drag on the print, or use the arrow keys.</span>}
                 {closeUp && <span id="close-up-status" role="status">{grainNote(closeUpState)}</span>}
               </figcaption>
             )}
           </figure>
         </div>
+        {inspecting && photo && <Inspector spot={spot} recipe={recipe} manifest={photo.manifest} outOfRange={info?.outOfRangeShare ?? 0} />}
         {!info && <p className="empty">Open a RAW file. JPEG and PNG also work, with an approximate result.</p>}
       </section>
       <aside>
@@ -410,7 +462,7 @@ export function App() {
             <Slider id="print-exposure" label="Print exposure" min={-3} max={3} step={1 / 6} value={print.exposureEV} show={(v) => `${stops(v)} EV`}
               hint="More exposure makes a darker print."
               onChange={(v, moving) => change({ ...recipe, print: { ...print, exposureEV: sixth(v) } }, moving)} />
-            <button type="button" id="strip" className="wide" disabled={!strip && !settled} onClick={() => (setCloseUp(undefined), setStrip(!strip))}>
+            <button type="button" id="strip" className="wide" disabled={!strip && !settled} onClick={() => view({ strip: !strip })}>
               {strip ? "Close test strip" : "Make test strip"}
             </button>
             {(["Cyan", "Magenta", "Yellow"] as const).map((name, i) => (
@@ -426,8 +478,11 @@ export function App() {
           </section>
         </fieldset>
         <footer>
-          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setCloseUp(closeUp ? undefined : [0.5, 0.5]))}>
+          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => view({ closeUp: closeUp ? undefined : inspecting ?? [0.5, 0.5] })}>
             {closeUp ? "Back to whole print" : "Close-up with grain"}
+          </button>
+          <button type="button" id="inspect" className="wide" disabled={!inspecting && (!settled || busy)} onClick={() => view({ inspecting: inspecting ? undefined : closeUp ?? [0.5, 0.5] })}>
+            {inspecting ? "Close inspector" : "Inspect a spot"}
           </button>
           {kept ? (
             <div className="row">

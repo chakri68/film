@@ -337,6 +337,69 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
 }
 
 namespace {
+// Which part of a curve a value is on, by how steep the curve is there.
+const char* place(const Curve& c, double x) {
+  auto slope = [&](double at) { return (c(at + 0.05) - c(at - 0.05)) / 0.1; };
+  double most = 0;
+  for (double at = c.start(); at <= c.end(); at += 0.05) most = std::max(most, slope(at));
+  if (slope(x) >= 0.5 * most) return "straight";
+  return c(x) < 0.5 * (c.front() + c.back()) ? "start" : "end";
+}
+Json drawn(const Curves& curves, const Vec3& zero, const Vec3& fog) {  // points for a chart, in stops from mid grey
+  constexpr int kPoints = 60;
+  Json all = Json::array();
+  for (int c = 0; c < 3; ++c) {
+    Json line = Json::array();
+    for (int i = 0; i <= kPoints; ++i) {
+      const double x = curves[c].start() + (curves[c].end() - curves[c].start()) * i / kPoints;
+      line.push_back({(x - zero[c]) / std::log10(2.0), fog[c] + curves[c](x)});
+    }
+    all.push_back(line);
+  }
+  return all;
+}
+}  // namespace
+
+Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
+  const Recipe r = parseRecipe(recipe);
+  if (!scene_.width) throw std::runtime_error("Open a photograph first.");
+  if (longEdge < 16) throw std::runtime_error("The print size is too small.");
+  if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw std::runtime_error("The spot is outside the print.");
+  prepareLight(r, longEdge, preview_);
+  const int w = preview_.width, h = preview_.height, cx = std::min(int(x * w), w - 1), cy = std::min(int(y * h), h - 1);
+  constexpr int kReach = 2;
+  const int x0 = std::max(0, cx - kReach), x1 = std::min(w, cx + kReach + 1), y0 = std::max(0, cy - kReach), y1 = std::min(h, cy + kReach + 1);
+  Vec3 light{};
+  for (int j = y0; j < y1; ++j)
+    for (int i = x0; i < x1; ++i)
+      for (int c = 0; c < 3; ++c) light[c] += preview_.layers[3 * (size_t(j) * w + i) + c] / double((x1 - x0) * (y1 - y0));
+  // The same area in the photograph, for how much of it was clipped.
+  const int sx0 = int(int64_t(x0) * scene_.width / w), sx1 = int(int64_t(x1) * scene_.width / w), sy0 = int(int64_t(y0) * scene_.height / h), sy1 = int(int64_t(y1) * scene_.height / h);
+  size_t lost = 0;
+  for (int j = sy0; j < sy1; ++j)
+    for (int i = sx0; i < sx1; ++i) lost += scene_.clip[size_t(j) * scene_.width + i] != 0;
+
+  const Preset& preset = engine_.profiles().presets.at(r.process);
+  const Curves& paperCurves = engine_.profiles().paperCurves;
+  const Vec3 dye = engine_.develop(light, r.exposureEV, r.process);
+  const PrintTrace print = engine_.trace(dye, r.printEV, r.cmy);
+  const Vec3 zero = engine_.trace(engine_.develop({1, 1, 1}, 0, "normal"), 0, {0, 0, 0}).logH;  // mid grey, standard print
+  Vec3 stops{}, paperStops{};
+  Json filmPlace = Json::array(), paperPlace = Json::array();
+  for (int c = 0; c < 3; ++c) {
+    const double logH = std::log10(std::max(light[c] * std::exp2(r.exposureEV), 1e-6));
+    stops[c] = logH / std::log10(2.0), paperStops[c] = (print.logH[c] - zero[c]) / std::log10(2.0);
+    filmPlace.push_back(place(preset.curves[c], logH)), paperPlace.push_back(place(paperCurves[c], print.logH[c]));
+  }
+  return {{"clipped", double(lost) / std::max(1, (sx1 - sx0) * (sy1 - sy0))},
+          {"light", stops},
+          {"film", {{"dye", dye}, {"place", filmPlace}}},
+          {"paper", {{"light", paperStops}, {"dye", print.dye}, {"place", paperPlace}}},
+          {"print", {{"brightness", print.xyz[1] / engine_.calibration().paperWhiteXYZ[1]}, {"rgb", engine_.display(print.xyz, r.display)}}},
+          {"curves", {{"film", drawn(preset.curves, {0, 0, 0}, preset.fogDye)}, {"paper", drawn(paperCurves, zero, {0, 0, 0})}}}};
+}
+
+namespace {
 constexpr int kTilePixels = 64;       // at most this many output pixels to a side
 constexpr double kTileUm = 500;       // and about this much film, which sets the time per tile
 struct Decode {  // encoded sRGB, 0 to 1, to light

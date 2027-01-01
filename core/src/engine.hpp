@@ -16,6 +16,12 @@ struct PrintTransform {
   std::vector<float> grid;  // n^3 x 3, and one unused value
   void apply(const float* dyes, float* rgb) const;
 };
+// One spot on its way through the enlarger and paper.
+struct PrintTrace {
+  Vec3 logH{};  // log10 exposure of the paper layers, on the axis of their curves
+  Vec3 dye{};   // amount formed
+  Vec3 xyz{};   // D50, diffuser Y = 1
+};
 struct LayerFit {
   Mat matrix{};  // unadapted XYZ (diffuser Y = 1) to layer exposure
   double rmsStops = 0, worstStops = 0;
@@ -32,6 +38,7 @@ class Engine {
   Vec3 develop(const Vec3& exposure, double ev, const std::string& process) const;  // dye amounts
   double negativeDensity(const Vec3& dyes, int channel) const;  // peak-of-dye readout, base included
   Vec3 printXYZ(const Vec3& dyes, double evOffset, const Vec3& cmyOffset) const;  // D50, diffuser Y = 1
+  PrintTrace trace(const Vec3& dyes, double evOffset, const Vec3& cmyOffset) const;
   Vec3 display(const Vec3& xyz, Display mode) const;  // encoded sRGB, 0-1
   // The same before clamping; out-of-range values continue smoothly so they can be interpolated.
   Vec3 displayUnclamped(const Vec3& xyz, Display mode) const;
@@ -43,7 +50,7 @@ class Engine {
 
  private:
   explicit Engine(Profiles p);
-  Vec3 printAbsolute(const Vec3& dyes, double log10E, const Vec3& cmy) const;
+  PrintTrace printAbsolute(const Vec3& dyes, double log10E, const Vec3& cmy) const;
   Vec3 reflect(const Vec3& paperDyes) const;
   LayerFit fitLayers() const;
   LayerFit fit_;

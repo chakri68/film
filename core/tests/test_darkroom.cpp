@@ -231,6 +231,55 @@ int main(int argc, char** argv) {
   }
   // --- stages
   {
+    // --- the inspector agrees with the print it describes
+    {
+      std::vector<uint8_t> patches(360 * 240 * 4, 255);
+      for (int i = 0; i < 360 * 240; ++i) {
+        const int k = (i % 360) / 60 + 6 * (i / 360 / 60);  // 24 flat patches
+        for (int c = 0; c < 3; ++c) patches[4 * i + c] = uint8_t((40 + 83 * k * (c + 1) + 31 * c) % 256);
+      }
+      Darkroom i(e);
+      CHECK(failure([&] { i.inspect(recipe(), 360, 0.5, 0.5); }) == "Open a photograph first.");
+      i.openPicture(patches.data(), 360, 240);
+      i.setPreviewGrain(false);
+      Json r = recipe();
+      r["source"]["balance"] = "as-shot";
+      for (const char* process : {"normal", "push-one"})
+        for (const char* display : {"display-optimised", "print-proof"}) {
+          r["process"] = process, r["render"]["display"] = display, r["exposureEV"] = 0.5, r["print"]["exposureEV"] = -0.25, r["print"]["filterCMY"] = {0.05, -0.1, 0.1};
+          const Json shown = i.render(r, 360);
+          double worst = 0;
+          for (int k = 0; k < 24; ++k) {
+            const int x = k % 6 * 60 + 30, y = k / 6 * 60 + 30;
+            const Json spot = i.inspect(r, 360, (x + 0.5) / 360, (y + 0.5) / 240);
+            for (int c = 0; c < 3; ++c) {
+              worst = std::max(worst, std::abs(spot["print"]["rgb"][c].get<double>() * 255 - i.pixels()[4 * (y * 360 + x) + c]));
+              CHECK(spot["film"]["dye"][c].get<double>() >= 0 && spot["paper"]["dye"][c].get<double>() >= 0);
+            }
+          }
+          std::printf("inspector against the print, %s, %s: within %.1f of 255\n", process, display, worst);
+          CHECK(worst < 3);
+          CHECK(i.render(r, 360)["printPixels"] == shown["printPixels"] && i.render(r, 360)["computed"].empty(), "inspecting must not disturb the print");
+        }
+      // Mid grey under the camera's own light: no stops from grey anywhere, and the aim brightness.
+      std::vector<uint8_t> grey(64 * 64 * 4, 118);
+      i.openPicture(grey.data(), 64, 64);
+      Json plain = recipe();
+      plain["source"]["balance"] = "as-shot";
+      const Json g = i.inspect(plain, 64, 0.5, 0.5);
+      for (int c = 0; c < 3; ++c) {
+        CHECK(std::abs(g["light"][c].get<double>()) < 0.05, "%g", g["light"][c].get<double>());
+        CHECK(std::abs(g["paper"]["light"][c].get<double>()) < 0.05);
+        CHECK(g["film"]["place"][c] == "straight" && g["paper"]["place"][c] == "straight");
+      }
+      CHECK(std::abs(g["print"]["brightness"].get<double>() - 0.18) < 0.01 && g["clipped"] == 0);
+      plain["exposureEV"] = 5;
+      CHECK(i.inspect(plain, 64, 0, 0)["paper"]["place"][1] == "start");  // dense negative, bare paper
+      plain["print"]["exposureEV"] = 3, plain["exposureEV"] = -5;
+      const Json dark = i.inspect(plain, 64, 1, 1);
+      CHECK(dark["film"]["place"][1] == "start" && dark["paper"]["place"][1] == "end");
+      CHECK(failure([&] { i.inspect(plain, 64, 1.1, 0); }) == "The spot is outside the print.");
+    }
     Darkroom d(e);
     CHECK(failure([&] { d.render(recipe(), 360); }) == "Open a photograph first.");
     d.setScene(lamp(8, true), "lamp");

@@ -64,6 +64,11 @@ class Darkroom {
   // A draft samples the print model more coarsely, for use while a control is moving.
   Json render(const Json& recipe, int longEdge, bool draft = false);
 
+  // What happened at one spot of the print, x and y from 0 to 1, averaged over 5 x 5 preview pixels and
+  // without grain: {light, film, paper, print, clipped, curves}. Exposures are in stops from mid grey.
+  // Uses the exact spectral print model rather than the sampled one, and leaves the print on screen alone.
+  Json inspect(const Json& recipe, int longEdge, double x, double y);
+
   // Slow path with simulated grain. Prepares a region of the frame printed at longEdge (0 for the
   // size of the photograph; more than that reads light between its pixels), then each tile can be rendered in any order, also at the same time
   // from several threads. Returns {tiles, region, width, height, ...}.
