@@ -104,6 +104,12 @@ async function run(e: Engine, id: number, m: Request): Promise<Result> {
       const pixels = new Uint8ClampedArray(e.HEAPU8.slice(at, at + r.width * r.height * 4).buffer);
       return { ok: true, render: r, picture: { width: r.width, height: r.height, pixels } };
     }
+    case "lightTable": {
+      const r = withString(e, JSON.stringify(m.recipe), (p) => e._dk_light_table(p, m.longEdge));
+      if (!r.ok) return { ok: false, error: r.error };
+      const at = e._dk_table_pixels();
+      return { ok: true, bareFilm: r.bareFilm, picture: { width: r.width, height: r.height, pixels: new Uint8ClampedArray(e.HEAPU8.slice(at, at + r.width * r.height * 4).buffer) } };
+    }
     case "inspect": {
       const spot = withString(e, JSON.stringify(m.recipe), (p) => e._dk_inspect(p, m.longEdge, ...m.at));
       return spot.ok ? { ok: true, spot } : { ok: false, error: spot.error };

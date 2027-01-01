@@ -60,12 +60,13 @@ int main(int argc, char** argv) try {
     std::cout << wedge(load(argv[2]), argc > 3 ? argv[3] : "normal").dump() << "\n";
     return 0;
   }
-  if (cmd == "print" && argc > 6) {
+  if ((cmd == "print" || cmd == "negative") && argc > 6) {
     Darkroom d(load(argv[2]));
     openInto(d, argv[3]);
     std::ifstream rin(argv[4]);
-    Json r = d.render(Json::parse(rin), std::stoi(argv[5]));
-    writePicture(argv[6], d.pixels(), r["width"], r["height"]);
+    const bool table = cmd == "negative";  // as it looks on a light table
+    Json r = table ? d.lightTable(Json::parse(rin), std::stoi(argv[5])) : d.render(Json::parse(rin), std::stoi(argv[5]));
+    writePicture(argv[6], table ? d.tablePixels() : d.pixels(), r["width"], r["height"]);
     std::cout << r.dump() << "\n";
     return 0;
   }

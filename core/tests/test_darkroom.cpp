@@ -453,6 +453,49 @@ int main(int argc, char** argv) {
     n.setScene(s, "unknown");
     CHECK(n.render(q, 240)["printPixels"] == plain["printPixels"]);
   }
+  // --- the light table: the negative alone, and the print as if nobody had looked
+  {
+    for (const char* process : {"normal", "push-one", "pull-one"}) {
+      const Preset& preset = e.profiles().presets.at(process);
+      const PrintTransform table = e.lightTableTransform(process);
+      const Vec3 bare = e.lightTable(preset.fogDye);
+      CHECK(bare[1] > 0.2 && bare[1] < 0.8 && bare[0] > bare[2], "film without a picture is orange and lets %g through", bare[1]);
+      double worst = 0, before = 1;
+      for (double ev = -6; ev <= 8; ev += 0.25) {
+        const Vec3 dyes = e.develop({1.3, 1, 0.6}, ev, process), xyz = e.lightTable(dyes), want = e.display(xyz, Display::Proof);
+        CHECK(xyz[1] <= before + 1e-12, "more exposure at %g let more light through", ev);
+        before = xyz[1];
+        const float in[3] = {float(dyes[0]), float(dyes[1]), float(dyes[2])};
+        float got[3];
+        table.apply(in, got);
+        for (int c = 0; c < 3; ++c) worst = std::max(worst, std::abs(got[c] - want[c]));
+      }
+      CHECK(worst < 1.5 / 255, "%s is off by %g", process, worst);
+    }
+    std::vector<uint8_t> ramp(96 * 64 * 4, 255);
+    for (int i = 0; i < 96 * 64; ++i)
+      for (int c = 0; c < 3; ++c) ramp[4 * i + c] = uint8_t((i % 96) * (c == 1 ? 2.6 : 2));
+    Darkroom t(e), untouched(e);
+    t.openPicture(ramp.data(), 96, 64), untouched.openPicture(ramp.data(), 96, 64);
+    Json r = recipe(), other = recipe();
+    other["print"]["exposureEV"] = 1, other["print"]["filterCMY"] = {0.1, 0.2, 0};
+    const Json print = t.render(r, 96);
+    const std::vector<uint8_t> printed = t.pixels();
+    const Json shown = t.lightTable(r, 96);
+    const std::vector<uint8_t> negative = t.tablePixels();
+    CHECK(shown["computed"].empty() && shown["negativePixels"] == print["negativePixels"] && t.pixels() == printed);
+    t.lightTable(other, 96);
+    CHECK(t.tablePixels() == negative, "print settings changed the negative");
+    Json brighter = r;
+    brighter["exposureEV"] = 2;
+    t.lightTable(brighter, 96);
+    CHECK(t.tablePixels() != negative);
+    CHECK(t.render(r, 96)["printPixels"] == print["printPixels"] && untouched.render(r, 96)["printPixels"] == print["printPixels"]);
+    Darkroom empty(e);
+    bool refused = false;
+    try { empty.lightTable(r, 96); } catch (const std::runtime_error&) { refused = true; }
+    CHECK(refused);
+  }
   // --- the vivid variant: greys as before, colours stronger, the same negative for no other reason
   {
     auto patch = [&](std::array<int, 3> rgb, const char* stock, double ev) {

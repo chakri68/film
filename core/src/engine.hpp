@@ -9,7 +9,7 @@ enum class Display { Optimised, Proof };
 
 double transmission(double density);  // 10^-density
 
-// Dye amounts to encoded display RGB, sampled from the spectral print model on a grid.
+// Dye amounts to encoded display RGB, sampled from a spectral model on a grid.
 struct PrintTransform {
   int n = 0;
   Vec3 low{}, scale{};
@@ -44,6 +44,9 @@ class Engine {
   // The same before clamping; out-of-range values continue smoothly so they can be interpolated.
   Vec3 displayUnclamped(const Vec3& xyz, Display mode) const;
   PrintTransform printTransform(double evOffset, const Vec3& cmyOffset, Display mode, const std::string& process, int n = 33) const;
+  // The negative itself on a D50 light table, without inversion or any correction: bare light is white.
+  Vec3 lightTable(const Vec3& dyes) const;  // D50 XYZ, bare light Y = 1
+  PrintTransform lightTableTransform(const std::string& process, int n = 33) const;
   const LayerFit& layerFit() const { return fit_; }
   Vec balanceWhite() const;  // XYZ of the stock's balance illuminant, Y = 1
   const Calibration& calibration() const { return cal_; }

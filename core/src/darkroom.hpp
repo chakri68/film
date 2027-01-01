@@ -71,6 +71,11 @@ class Darkroom {
   static constexpr int kMovingEdge = 1024;
   Json render(const Json& recipe, int longEdge, bool draft = false);
 
+  // The developed negative of that recipe as it looks on a light table, in tablePixels(). The print settings play no part.
+  // Shares the negative with render() and leaves the print alone. Returns {width, height, negativePixels, computed, bareFilm}.
+  Json lightTable(const Json& recipe, int longEdge);
+  const std::vector<uint8_t>& tablePixels() const { return tablePixels_; }  // RGBA
+
   // What happened at one spot of the print, x and y from 0 to 1, averaged over 5 x 5 preview pixels and
   // without grain: {light, film, paper, print, clipped, curves}. Exposures are in stops from mid grey.
   // Uses the exact spectral print model rather than the sampled one, and leaves the print on screen alone.
@@ -123,6 +128,7 @@ class Darkroom {
   };
   // Brings a light stage up to date. Returns what had to be computed.
   Json prepareLight(const Recipe& r, int longEdge, Light& light);
+  Preview& developPreview(const Recipe& r, int longEdge, Json& computed);
   void prepareFineTransform(const Recipe& r);
   void buildLayers(const Recipe& r, Light& light);
   void scatter(Light& light) const;
@@ -141,6 +147,9 @@ class Darkroom {
   Light full_;
   Job job_;
   bool previewGrain_ = true;
+  std::string tableProcess_;
+  PrintTransform table_;
+  std::vector<uint8_t> tablePixels_;
   PrintTransform transform_, fineTransform_;  // for previews and for reference jobs
 };
 std::string fingerprint(const void* data, size_t bytes);  // 64-bit FNV-1a, for identity only

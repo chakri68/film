@@ -5,6 +5,8 @@ export type Request =
   | { type: "wedge"; process: string }
   | { type: "open"; file: File }
   | { type: "render"; recipe: Recipe; longEdge: number; draft: boolean }
+  // The negative by itself on a light table. The print settings play no part.
+  | { type: "lightTable"; recipe: Recipe; longEdge: number }
   // What happened at one spot of the print, x and y from 0 to 1.
   | { type: "inspect"; recipe: Recipe; longEdge: number; at: [number, number] }
   // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a file with a note inside.
@@ -66,6 +68,7 @@ export interface Reply {
   sha256?: string;
   picture?: Picture;
   render?: RenderInfo;
+  bareFilm?: [number, number, number]; // colour of film without a picture on the light table, 0 to 1
   spot?: Spot;
   file?: Blob;
   estimate?: { milliseconds: number; memoryBytes: number; fileBytes?: number };

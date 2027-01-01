@@ -57,6 +57,15 @@ EMSCRIPTEN_KEEPALIVE const char* dk_render(const char* recipe, int longEdge, int
     return r;
   });
 }
+EMSCRIPTEN_KEEPALIVE const char* dk_light_table(const char* recipe, int longEdge) {
+  return guarded([&] {
+    if (!room) throw std::runtime_error("Profiles are not loaded.");
+    Json r = room->lightTable(Json::parse(recipe), longEdge);
+    r["ok"] = true;
+    return r;
+  });
+}
+EMSCRIPTEN_KEEPALIVE const uint8_t* dk_table_pixels() { return room ? room->tablePixels().data() : nullptr; }
 EMSCRIPTEN_KEEPALIVE const char* dk_inspect(const char* recipe, int longEdge, double x, double y) {
   return guarded([&] {
     if (!room) throw std::runtime_error("Profiles are not loaded.");

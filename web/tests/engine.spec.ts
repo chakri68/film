@@ -274,6 +274,44 @@ test("vivid colour and camera noise are choices that undo and travel in the reci
   await expect(page.getByText("Camera noise")).toHaveCount(0);
 });
 
+test("the light table shows the negative and leaves the print alone", async ({ page }) => {
+  await open(page, campfire);
+  const pixels = (name: string) => page.getByRole("img", { name }).evaluate((c: HTMLCanvasElement) => `${c.width} ${c.toDataURL()}`);
+  const before = await savedRecipe(page);
+  await page.click("#table");
+  await expect(page.locator("#table-status")).toContainText("The negative on a light table");
+  await expect(page.getByLabel("Current print")).toBeHidden();
+  // The same picture as the native engine makes, in its small or its sharp size.
+  const dir = mkdtempSync(join(tmpdir(), "darkroom-"));
+  writeFileSync(join(dir, "r.json"), JSON.stringify(before));
+  await page.waitForTimeout(1000);
+  const width = await page.getByRole("img", { name: "Negative" }).evaluate((c: HTMLCanvasElement) => c.width);
+  const want = run("negative", profiles, campfire, join(dir, "r.json"), String(width), join(dir, "n.ppm"));
+  const file = readFileSync(join(dir, "n.ppm"));
+  const wrong = await page.getByRole("img", { name: "Negative" }).evaluate((c: HTMLCanvasElement, base64) => {
+    const want = Uint8Array.from(atob(base64), (x) => x.charCodeAt(0)), got = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let wrong = Number(want.length !== (got.length / 4) * 3);
+    for (let i = 0; i < got.length / 4; i++) for (let k = 0; k < 3; k++) wrong += Number(Math.abs(got[4 * i + k] - want[3 * i + k]) > 1);
+    return wrong;
+  }, file.subarray(file.length - want.width * want.height * 3).toString("base64"));
+  expect(wrong).toBe(0);
+  // Print settings do nothing to it, film settings do.
+  const negative = await pixels("Negative");
+  await slide(page, "print-exposure", 3);
+  await expect(status(page)).toHaveText("Print ready.");
+  await page.waitForTimeout(500);
+  expect(await pixels("Negative")).toBe(negative);
+  await slide(page, "exposure", 3);
+  await expect.poll(() => pixels("Negative")).not.toBe(negative);
+  await page.click("#undo");
+  await page.click("#undo");
+  await expect.poll(() => pixels("Negative")).toBe(negative);
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Current print")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Negative" })).toHaveCount(0);
+  expect((await savedRecipe(page)).resolved).toEqual(before.resolved);
+});
+
 test("prints with the network off", async ({ page, context }) => {
   await context.setOffline(true);
   await open(page, campfire);

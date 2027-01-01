@@ -2,6 +2,7 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, us
 import { call, cancelGrain } from "./engine";
 import { recipeIn } from "./files";
 import { Inspector } from "./Inspector";
+import { LightTable } from "./LightTable";
 import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
@@ -70,6 +71,7 @@ export function App() {
   const [keptState, setKeptState] = useState<Progress | "done">();
   const [kept, setKept] = useState<Kept>(); // the print to compare with
   const [strip, setStrip] = useState(false);
+  const [table, setTable] = useState(false); // the negative instead of the print
   const [inspecting, setInspecting] = useState<[number, number]>(); // the spot, as fractions of the frame
   const [spot, setSpot] = useState<Spot>();
   const [history, setHistory] = useState(UNTOUCHED);
@@ -182,7 +184,7 @@ export function App() {
   // Once settled, the print is drawn again with one pixel for each pixel of the screen, so nothing is stretched.
   useEffect(() => {
     const target = canvas.current;
-    if (!made || !target || closeUp || strip || exporting) return;
+    if (!made || !target || closeUp || strip || table || exporting) return;
     const box = target.getBoundingClientRect();
     const needed = Math.round(Math.max(box.width, box.height) * screen.dots);
     // Beside a kept print both have the same size, as grain looks different at another.
@@ -198,7 +200,7 @@ export function App() {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [info, made, kept, closeUp, strip, inspecting, exporting, screen]);
+  }, [info, made, kept, closeUp, strip, table, inspecting, exporting, screen]);
 
   // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
@@ -244,15 +246,16 @@ export function App() {
     };
   }, [closeUp, made, kept, screen.dots]); // info always changes together with made
   useEffect(() => {
-    if ((!closeUp && !strip && !inspecting && !saving) || exporting) return;
+    if ((!closeUp && !strip && !table && !inspecting && !saving) || exporting) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp, strip, inspecting, saving, exporting]);
+  }, [closeUp, strip, table, inspecting, saving, exporting]);
   // One way of looking at the print at a time.
-  function view(to: { closeUp?: [number, number]; strip?: boolean; inspecting?: [number, number]; saving?: boolean }) {
+  function view(to: { closeUp?: [number, number]; strip?: boolean; table?: boolean; inspecting?: [number, number]; saving?: boolean }) {
     setCloseUp(to.closeUp);
     setStrip(!!to.strip);
+    setTable(!!to.table);
     setInspecting(to.inspecting);
     setSaving(!!to.saving);
     if (!to.inspecting) setSpot(undefined);
@@ -344,6 +347,7 @@ export function App() {
     setHistory(UNTOUCHED);
     setKept(undefined);
     setStrip(false);
+    setTable(false);
     setInspecting(undefined);
     setSaving(false);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
@@ -433,7 +437,10 @@ export function App() {
             }}
           />
         )}
-        <div className={kept ? "prints pair" : "prints"} hidden={!info || strip}>
+        {table && info && (
+          <LightTable recipe={recipe} negative={info.negativePixels} settled={settled} quickEdge={LONG_EDGE} sharpEdge={sharpEdge.current} onProblem={setProblem} />
+        )}
+        <div className={kept ? "prints pair" : "prints"} hidden={!info || strip || table}>
           {kept && (
             <figure>
               <canvas ref={keptCanvas} hidden={!!closeUp} aria-label="Kept print" role="img" />
@@ -523,6 +530,9 @@ export function App() {
               onChange={(process) => change({ ...recipe, process })}
             />
             <p className="note">Pushing adds contrast and grain. Pulling reduces both. Synthetic settings, not a real lab process.</p>
+            <button type="button" id="table" className="wide" disabled={!table && !settled} onClick={() => view({ table: !table })}>
+              {table ? "Back to the print" : "View the negative"}
+            </button>
           </section>
           <section>
             <h2>Print</h2>
@@ -579,7 +589,7 @@ export function App() {
               <button type="button" id="stop-comparing" disabled={busy} onClick={() => setKept(undefined)}>Stop comparing</button>
             </div>
           ) : (
-            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), keep())}>Keep this print to compare</button>
+            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setTable(false), keep())}>Keep this print to compare</button>
           )}
           {exporting ? (
             <div className="row">

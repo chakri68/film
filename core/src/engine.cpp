@@ -306,6 +306,35 @@ PrintTransform Engine::printTransform(double ev, const Vec3& cmy, Display mode, 
       }
   return t;
 }
+Vec3 Engine::lightTable(const Vec3& a) const {
+  Vec3 xyz{};
+  for (int w = 0; w < kBands; ++w) {
+    double d = p_.filmBase[w];
+    for (int i = 0; i < 3; ++i) d += a[i] * p_.filmDye[i][w];
+    const double light = p_.d50[w] * transmission(d);
+    for (int i = 0; i < 3; ++i) xyz[i] += light * p_.xyzbar[i][w];
+  }
+  for (double& v : xyz) v *= yNorm_ * kStep;
+  return xyz;
+}
+PrintTransform Engine::lightTableTransform(const std::string& process, int n) const {
+  const Preset& preset = p_.presets.at(process);
+  PrintTransform t;
+  t.n = n;
+  t.grid.resize(size_t(n) * n * n * 3 + 1);
+  Vec3 step{};
+  for (int c = 0; c < 3; ++c) {
+    t.low[c] = preset.fogDye[c] + preset.curves[c].front();
+    step[c] = (preset.curves[c].back() - preset.curves[c].front()) / (n - 1);
+    t.scale[c] = 1 / step[c];
+  }
+  size_t at = 0;
+  for (int r = 0; r < n; ++r)
+    for (int g = 0; g < n; ++g)
+      for (int b = 0; b < n; ++b)
+        for (double v : displayUnclamped(lightTable({t.low[0] + r * step[0], t.low[1] + g * step[1], t.low[2] + b * step[2]}), Display::Proof)) t.grid[at++] = float(v);
+  return t;
+}
 namespace {
 // Three colours at once and without jumps: grain makes the values of neighbours unpredictable.
 typedef float Four __attribute__((vector_size(16)));

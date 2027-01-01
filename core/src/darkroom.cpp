@@ -278,18 +278,19 @@ Json Darkroom::prepareLight(const Recipe& r, int longEdge, Light& light) {
   return computed;
 }
 
-Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
-  const Recipe r = parseRecipe(recipe);
+namespace {
+std::string negativeIdentity(const std::string& scene, const Recipe& r) { return lightKey(scene, r) + "|" + Json(r.exposureEV).dump() + "|" + r.process; }
+}  // namespace
+
+Darkroom::Preview& Darkroom::developPreview(const Recipe& r, int longEdge, Json& computed) {
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
-  const auto start = std::chrono::steady_clock::now();
-  shown_ = longEdge > kMovingEdge;
-  Preview& v = previews_[shown_];
-  Json computed = prepareLight(r, longEdge, v.light);
+  Preview& v = previews_[longEdge > kMovingEdge];
+  computed = prepareLight(r, longEdge, v.light);
   const int w = v.light.width, h = v.light.height;
   const std::string size = std::to_string(w) + "x" + std::to_string(h);
   const std::vector<float>& layers = v.light.layers;
-  const std::string identity = lightKey(sceneId_, r) + "|" + Json(r.exposureEV).dump() + "|" + r.process, negativeKey = identity + "|" + size + "|" + std::to_string(r.seed);
+  const std::string negativeKey = negativeIdentity(sceneId_, r) + "|" + size + "|" + std::to_string(r.seed);
   if (negativeKey != v.negativeKey) {
     const Preset& preset = engine_.profiles().presets.at(r.process);
     constexpr int kSteps = 4096;
@@ -341,13 +342,36 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
     v.negativeKey = negativeKey;
     computed.push_back("negative");
   }
+  return v;
+}
+
+Json Darkroom::lightTable(const Json& recipe, int longEdge) {
+  const Recipe r = parseRecipe(recipe);
+  Json computed;
+  const Preview& v = developPreview(r, longEdge, computed);
+  if (r.process != tableProcess_) table_ = engine_.lightTableTransform(r.process), tableProcess_ = r.process;
+  const size_t count = v.negative.size() / 3;
+  tablePixels_.resize(count * 4);
+  table_.apply(v.negative.data(), tablePixels_.data(), count);
+  return {{"width", v.light.width}, {"height", v.light.height}, {"negativePixels", v.negativePixels}, {"computed", computed},
+          {"bareFilm", engine_.display(engine_.lightTable(engine_.profiles().presets.at(r.process).fogDye), Display::Proof)}};
+}
+
+Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
+  const Recipe r = parseRecipe(recipe);
+  const auto start = std::chrono::steady_clock::now();
+  Json computed;
+  Preview& v = developPreview(r, longEdge, computed);
+  shown_ = longEdge > kMovingEdge;
+  const int w = v.light.width, h = v.light.height;
+  const std::string identity = negativeIdentity(sceneId_, r);
   const std::string printSettings = Json({r.printEV, r.cmy}).dump(), mode = r.display == Display::Proof ? "proof" : "optimised";
   const std::string transformKey = printSettings + mode + r.process + (draft ? "draft" : "");
   if (transformKey != transformKey_) {
     transform_ = engine_.printTransform(r.printEV, r.cmy, r.display, r.process, draft ? 21 : 33);
     transformKey_ = transformKey;
   }
-  if (const std::string key = negativeKey + "|" + transformKey; key != v.pixelsKey) {
+  if (const std::string key = v.negativeKey + "|" + transformKey; key != v.pixelsKey) {
     v.pixels.resize(size_t(w) * h * 4);
     transform_.apply(v.negative.data(), v.pixels.data(), size_t(w) * h);
     v.pixelsKey = key;
