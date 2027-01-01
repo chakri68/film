@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { profile } from "../src/files";
+import { meter } from "../src/meter";
 import { freshRecipe, type Recipe } from "../src/recipe";
 
 const root = join(import.meta.dirname, "../..");
@@ -310,6 +311,50 @@ test("the light table shows the negative and leaves the print alone", async ({ p
   await expect(page.getByLabel("Current print")).toBeVisible();
   await expect(page.getByRole("img", { name: "Negative" })).toHaveCount(0);
   expect((await savedRecipe(page)).resolved).toEqual(before.resolved);
+});
+
+test("a meter reading puts the spot at mid grey, or says why it cannot", () => {
+  const read = (light: [number, number, number], ev = 0, clipped = 0) => meter({ light, clipped }, ev);
+  expect(read([-2, -2, -2]).ev).toBeCloseTo(2, 9);
+  expect(read([1.1, 1.1, 1.1], 1).ev).toBeCloseTo(0, 9);
+  expect(read([0, 0, 0], 4 / 3).ev).toBeCloseTo(4 / 3, 9);
+  expect(read([-0.1, -0.1, -0.1]).note).not.toMatch(/its colour|limit/);
+  expect(read([-9, -9, -9])).toMatchObject({ ev: 5, note: expect.stringContaining("limit of +5") });
+  expect(read([7, 7, 7]).ev).toBe(-5);
+  expect(read([-1, 0, 1.2]).note).toContain("bluish");
+  expect(read([0.2, 0.2, -1.4]).note).toContain("yellowish");
+  expect(read([1, 1, 1], 0, 0.5)).toEqual({ note: expect.stringContaining("too bright") });
+});
+
+test("metering sets the film exposure in one step, by mouse or keyboard", async ({ page }) => {
+  await open(page, portrait);
+  const light = async (at: [number, number]) => (await call(page, { type: "inspect", recipe: await savedRecipe(page), longEdge: 1024, at })).spot.light[1];
+  const print = page.getByLabel("Current print");
+  for (const keyboard of [false, true]) {
+    const before = await savedRecipe(page);
+    await page.click("#meter");
+    await expect(page.locator("#meter-help")).toBeVisible();
+    let at: [number, number] = [0.1, 0.3]; // the sky
+    if (keyboard) {
+      at = [0.5, 0.5];
+      await expect(print).toBeFocused();
+      await page.keyboard.press("Enter");
+    } else {
+      const box = (await print.boundingBox())!;
+      await print.click({ position: { x: box.width * at[0], y: box.height * at[1] } });
+    }
+    await expect(page.locator("#meter-note")).toContainText("Metered");
+    await expect(page.locator("#meter-help")).toHaveCount(0);
+    expect((await savedRecipe(page)).exposureEV).not.toBe(before.exposureEV);
+    expect(Math.abs(await light(at))).toBeLessThan(0.25); // a sixth from the steps of the slider, and the mouse lands on whole pixels
+    await page.click("#undo");
+    expect((await savedRecipe(page)).exposureEV).toBe(before.exposureEV);
+    await expect(page.locator("#meter-note")).toBeEmpty();
+  }
+  await page.click("#meter");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#meter-help")).toHaveCount(0);
+  await expect(page.locator("#undo")).toBeDisabled();
 });
 
 test("prints with the network off", async ({ page, context }) => {

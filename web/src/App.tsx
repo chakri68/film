@@ -3,6 +3,7 @@ import { call, cancelGrain } from "./engine";
 import { recipeIn } from "./files";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
+import { meter, type Reading } from "./meter";
 import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
@@ -74,6 +75,10 @@ export function App() {
   const [table, setTable] = useState(false); // the negative instead of the print
   const [inspecting, setInspecting] = useState<[number, number]>(); // the spot, as fractions of the frame
   const [spot, setSpot] = useState<Spot>();
+  const [metering, setMetering] = useState<[number, number]>(); // where the keyboard would meter
+  const [reading, setReading] = useState<Reading>();
+  const latest = useRef(recipe);
+  latest.current = recipe;
   const [history, setHistory] = useState(UNTOUCHED);
   const [saving, setSaving] = useState(false); // choosing how to save at full size
   const [format, setFormat] = useState<FileFormat>("jpeg");
@@ -200,7 +205,7 @@ export function App() {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [info, made, kept, closeUp, strip, table, inspecting, exporting, screen]);
+  }, [info, made, kept, closeUp, strip, table, inspecting, metering, exporting, screen]);
 
   // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
@@ -246,17 +251,18 @@ export function App() {
     };
   }, [closeUp, made, kept, screen.dots]); // info always changes together with made
   useEffect(() => {
-    if ((!closeUp && !strip && !table && !inspecting && !saving) || exporting) return;
+    if ((!closeUp && !strip && !table && !inspecting && !metering && !saving) || exporting) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp, strip, table, inspecting, saving, exporting]);
+  }, [closeUp, strip, table, inspecting, metering, saving, exporting]);
   // One way of looking at the print at a time.
-  function view(to: { closeUp?: [number, number]; strip?: boolean; table?: boolean; inspecting?: [number, number]; saving?: boolean }) {
+  function view(to: { closeUp?: [number, number]; strip?: boolean; table?: boolean; inspecting?: [number, number]; metering?: [number, number]; saving?: boolean }) {
     setCloseUp(to.closeUp);
     setStrip(!!to.strip);
     setTable(!!to.table);
     setInspecting(to.inspecting);
+    setMetering(to.metering);
     setSaving(!!to.saving);
     if (!to.inspecting) setSpot(undefined);
   }
@@ -275,7 +281,7 @@ export function App() {
       cancelGrain();
     };
   }, [saving, made, format]);
-  const looking = !!inspecting;
+  const looking = !!inspecting || !!metering;
   useEffect(() => {
     if (!looking) return;
     canvas.current?.focus({ preventScroll: true }); // ready for the arrow keys
@@ -299,12 +305,25 @@ export function App() {
     const within = (v: number) => Math.min(1, Math.max(0, v));
     setInspecting([within((e.clientX - box.left) / box.width), within((e.clientY - box.top) / box.height)]);
   }
+  async function meterAt(at: [number, number]) {
+    if (!made || made !== recipe) return;
+    const r = await call({ type: "inspect", recipe: made, longEdge: LONG_EDGE, at });
+    if (latest.current !== made) return; // a setting or the photo changed meanwhile
+    if (!r.spot) return setProblem(r.error ?? "The spot could not be metered.");
+    const found = meter(r.spot, made.exposureEV);
+    setReading(found);
+    if (found.ev === undefined) return; // another spot can be tried at once
+    view({});
+    change({ ...made, exposureEV: found.ev });
+  }
   function nudge(e: KeyPress<HTMLCanvasElement>) {
     const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
-    if (!way || !inspecting || !info) return;
+    const at = inspecting ?? metering;
+    if (metering && (e.key === "Enter" || e.key === " ")) return e.preventDefault(), void meterAt(metering);
+    if (!way || !at || !info) return;
     e.preventDefault();
     const pixels = e.shiftKey ? 50 : 5;
-    setInspecting(inspecting.map((v, i) => Math.min(1, Math.max(0, v + (way[i] * pixels) / [info.width, info.height][i]))) as [number, number]);
+    (inspecting ? setInspecting : setMetering)(at.map((v, i) => Math.min(1, Math.max(0, v + (way[i] * pixels) / [info.width, info.height][i]))) as [number, number]);
   }
 
   // A recipe only applies to the photo it was made from.
@@ -349,6 +368,8 @@ export function App() {
     setStrip(false);
     setTable(false);
     setInspecting(undefined);
+    setMetering(undefined);
+    setReading(undefined);
     setSaving(false);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
     if (awaiting && awaiting.source.sha256 === r.sha256) {
@@ -425,7 +446,7 @@ export function App() {
   return (
     <main>
       <section
-        className={inspecting ? "easel inspecting" : "easel"} aria-label="Print"
+        className={inspecting ? "easel inspecting" : metering ? "easel metering" : "easel"} aria-label="Print"
         style={info && ({ "--shape": info.width / info.height, "--most": `${info.frame[0] / screen.dots}px` } as CSSProperties)}
       >
         {strip && (
@@ -454,23 +475,26 @@ export function App() {
           <figure>
             <div className="sheet" hidden={!!closeUp}>
               <canvas
-                ref={canvas} aria-label="Current print" role="img" title={inspecting ? undefined : "Click for a close-up"}
-                tabIndex={inspecting ? 0 : undefined} aria-describedby={inspecting ? "inspect-help" : undefined}
+                ref={canvas} aria-label="Current print" role="img" title={looking ? undefined : "Click for a close-up"}
+                tabIndex={looking ? 0 : undefined} aria-describedby={inspecting ? "inspect-help" : metering ? "meter-help" : undefined}
                 onClick={(e) => {
                   const box = e.currentTarget.getBoundingClientRect();
-                  if (settled && !busy && !inspecting) view({ closeUp: [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height] });
+                  const at: [number, number] = [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
+                  if (metering) void meterAt(at.map((v) => Math.min(1, Math.max(0, v))) as [number, number]);
+                  else if (settled && !busy && !inspecting) view({ closeUp: at });
                 }}
                 onPointerDown={(e) => inspecting && e.button === 0 && (e.currentTarget.setPointerCapture(e.pointerId), point(e))}
                 onPointerMove={(e) => inspecting && e.currentTarget.hasPointerCapture(e.pointerId) && point(e)}
                 onKeyDown={nudge}
               />
-              {inspecting && <span className="marker" style={{ left: `${inspecting[0] * 100}%`, top: `${inspecting[1] * 100}%` }} />}
+              {(inspecting ?? metering) && <span className="marker" style={{ left: `${(inspecting ?? metering)![0] * 100}%`, top: `${(inspecting ?? metering)![1] * 100}%` }} />}
             </div>
             {closeUp && <canvas ref={closeUpCanvas} className="actual" aria-label="Close-up with grain" role="img" width={CLOSE_UP} height={CLOSE_UP} />}
-            {(kept || closeUp || inspecting) && (
+            {(kept || closeUp || looking) && (
               <figcaption>
                 {kept && <span id="now-caption"><strong>Now</strong> {apart.map((d) => `${d.label} ${d.b}`).join(", ") || "Change a setting to compare"}</span>}
                 {inspecting && <span id="inspect-help">Click or drag on the print, or use the arrow keys.</span>}
+                {metering && <span id="meter-help">Click something that should be mid grey, such as concrete, a grey wall or a grey card. Or move the ring with the arrow keys and press Enter.</span>}
                 {closeUp && <span id="close-up-status" role="status">{grainNote(closeUpState)}</span>}
               </figcaption>
             )}
@@ -521,6 +545,10 @@ export function App() {
             <h2>Expose</h2>
             <Slider id="exposure" label="Film exposure" min={-5} max={5} step={1 / 3} value={recipe.exposureEV} show={(v) => `${stops(v)} EV`}
               onChange={(v, moving) => change({ ...recipe, exposureEV: third(v) }, moving)} />
+            <button type="button" id="meter" className="wide" disabled={!metering && !settled} onClick={() => (setReading(undefined), view({ metering: metering ? undefined : [0.5, 0.5] }))}>
+              {metering ? "Stop metering" : "Meter from a grey spot"}
+            </button>
+            <p className="note" id="meter-note" role="status">{reading && (reading.ev === undefined ? metering : reading.ev === recipe.exposureEV) ? reading.note : ""}</p>
           </section>
           <section>
             <h2>Develop</h2>
@@ -589,7 +617,7 @@ export function App() {
               <button type="button" id="stop-comparing" disabled={busy} onClick={() => setKept(undefined)}>Stop comparing</button>
             </div>
           ) : (
-            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setTable(false), keep())}>Keep this print to compare</button>
+            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setTable(false), setMetering(undefined), keep())}>Keep this print to compare</button>
           )}
           {exporting ? (
             <div className="row">

@@ -39,6 +39,7 @@ footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 .inspecting { align-content: safe center; gap: 16px; overflow-y: auto; }
 .easel.inspecting figure:has(figcaption) { --room: max(200px, calc(100vh - 410px)); }
 .inspecting .sheet canvas { cursor: crosshair; touch-action: none; }
+.metering .sheet canvas { cursor: crosshair; }
 .marker { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000; pointer-events: none; }
 .inspector { width: 100%; max-width: 940px; display: grid; grid-template-columns: minmax(0, 1fr) 230px 230px; gap: 12px 20px; align-items: start; }
 .inspector p { margin: 0; }

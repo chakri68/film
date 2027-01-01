@@ -57,7 +57,7 @@ The print slider had been taking about 50 ms in Chrome whenever the processor wa
 - No RAW file from a plain Pixel 8 has been tested. One from a Pixel 8 Pro has, in daylight: see below.
 - Camera noise is reduced before the film only in DNG files that state its strength (added later, see `noise-and-vivid.md`). In other files camera noise and film grain add up.
 - Grains have no depth, and the layers do not influence each other.
-- There is no metering from a patch and no dithering. Brackets are planned for later by the specification.
+- There is no dithering. Metering from a patch was added later, see `metering.md`. Brackets are planned for later by the specification.
 - Nothing here was compared with real film or paper.
 
 ## A Pixel 8 Pro file
