@@ -357,6 +357,54 @@ test("metering sets the film exposure in one step, by mouse or keyboard", async 
   await expect(page.locator("#undo")).toBeDisabled();
 });
 
+test("five exposures are real prints, centred on the current one, and one click picks", async ({ page }) => {
+  await open(page, campfire);
+  const sheet = page.locator(".brackets button"), labels = () => sheet.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  const ready = () => expect(page.locator("#brackets-status")).toContainText("Click the one");
+  await page.click("#brackets");
+  await ready();
+  expect(await labels()).toEqual(["−2", "−1", "0", "+1", "+2"].map((v) => `Film exposure ${v} EV`));
+  await expect(sheet.nth(2)).toContainText("now");
+  // Everything fits beside the sidebar, whatever the window.
+  for (const [width, height] of [[1280, 720], [1000, 900], [1792, 980]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const boxes = await Promise.all([0, 4].map((i) => sheet.nth(i).boundingBox())), caption = (await page.locator("#brackets-status").boundingBox())!;
+      return boxes[0]!.y >= 0 && boxes[0]!.width > 200 && boxes[1]!.x + boxes[1]!.width <= width - 320 && caption.y + caption.height <= height;
+    }).toBe(true);
+  }
+  const wrong = await sheet.locator("canvas").evaluateAll(async (all, recipe) => {
+    let wrong = 0;
+    for (const [i, c] of (all as HTMLCanvasElement[]).entries()) {
+      const { picture } = await (window as any).darkroomCall({ type: "render", recipe: { ...recipe, exposureEV: i - 2 }, longEdge: 1024, draft: false });
+      const got = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+      wrong += Number(got.length !== picture.pixels.length);
+      for (let k = 0; k < got.length; k++) wrong += Number(got[k] !== picture.pixels[k]);
+    }
+    return wrong;
+  }, await savedRecipe(page));
+  expect(wrong).toBe(0);
+  // Print settings reach all five.
+  const first = () => sheet.first().locator("canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const before = await first();
+  await slide(page, "print-exposure", 3);
+  await expect.poll(first).not.toBe(before);
+  await sheet.nth(3).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByLabel("Current print")).toBeVisible();
+  expect((await savedRecipe(page)).exposureEV).toBe(1);
+  await page.click("#undo");
+  expect((await savedRecipe(page)).exposureEV).toBe(0);
+  // Near the end of the slider the sheet moves inwards.
+  await slide(page, "exposure", 14);
+  await expect(status(page)).toHaveText("Print ready.");
+  await page.click("#brackets");
+  await ready();
+  expect((await labels())[4]).toBe("Film exposure +5 EV");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+});
+
 test("prints with the network off", async ({ page, context }) => {
   await context.setOffline(true);
   await open(page, campfire);

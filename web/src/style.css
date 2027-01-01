@@ -15,6 +15,14 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100vh
 /* White is the bare light. The border is film without a picture. */
 .table { background: #fff; padding: 14px; width: min(100%, var(--room) * var(--shape, 1), var(--most, 100%)); }
 .table canvas { display: block; width: 100%; border: 10px solid; }
+.brackets { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; width: 100%; max-height: var(--room); }
+.brackets button { display: grid; padding: 0; background: none; border: 0; border-radius: 0; color: #a8a8a8; }
+.brackets canvas { width: 100%; display: block; }
+.brackets span { height: 32px; line-height: 32px; font-variant-numeric: tabular-nums; }
+.brackets button:disabled { opacity: 1; }
+.brackets button:hover:enabled { background: none; color: #fff; }
+.brackets button:hover:enabled canvas { box-shadow: 0 0 0 2px #fff; }
+.brackets [aria-current] { color: #fff; font-weight: 600; }
 .strip { position: relative; }
 .strip canvas { display: block; }
 .strip > div { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); }

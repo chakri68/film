@@ -1,6 +1,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
 import { recipeIn } from "./files";
+import { Brackets } from "./Brackets";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
 import { meter, type Reading } from "./meter";
@@ -72,6 +73,7 @@ export function App() {
   const [keptState, setKeptState] = useState<Progress | "done">();
   const [kept, setKept] = useState<Kept>(); // the print to compare with
   const [strip, setStrip] = useState(false);
+  const [brackets, setBrackets] = useState(false);
   const [table, setTable] = useState(false); // the negative instead of the print
   const [inspecting, setInspecting] = useState<[number, number]>(); // the spot, as fractions of the frame
   const [spot, setSpot] = useState<Spot>();
@@ -189,7 +191,7 @@ export function App() {
   // Once settled, the print is drawn again with one pixel for each pixel of the screen, so nothing is stretched.
   useEffect(() => {
     const target = canvas.current;
-    if (!made || !target || closeUp || strip || table || exporting) return;
+    if (!made || !target || closeUp || strip || brackets || table || exporting) return;
     const box = target.getBoundingClientRect();
     const needed = Math.round(Math.max(box.width, box.height) * screen.dots);
     // Beside a kept print both have the same size, as grain looks different at another.
@@ -205,7 +207,7 @@ export function App() {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [info, made, kept, closeUp, strip, table, inspecting, metering, exporting, screen]);
+  }, [info, made, kept, closeUp, strip, brackets, table, inspecting, metering, exporting, screen]);
 
   // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
@@ -251,15 +253,16 @@ export function App() {
     };
   }, [closeUp, made, kept, screen.dots]); // info always changes together with made
   useEffect(() => {
-    if ((!closeUp && !strip && !table && !inspecting && !metering && !saving) || exporting) return;
+    if ((!closeUp && !strip && !brackets && !table && !inspecting && !metering && !saving) || exporting) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [closeUp, strip, table, inspecting, metering, saving, exporting]);
+  }, [closeUp, strip, brackets, table, inspecting, metering, saving, exporting]);
   // One way of looking at the print at a time.
-  function view(to: { closeUp?: [number, number]; strip?: boolean; table?: boolean; inspecting?: [number, number]; metering?: [number, number]; saving?: boolean }) {
+  function view(to: { closeUp?: [number, number]; strip?: boolean; brackets?: boolean; table?: boolean; inspecting?: [number, number]; metering?: [number, number]; saving?: boolean }) {
     setCloseUp(to.closeUp);
     setStrip(!!to.strip);
+    setBrackets(!!to.brackets);
     setTable(!!to.table);
     setInspecting(to.inspecting);
     setMetering(to.metering);
@@ -366,6 +369,7 @@ export function App() {
     setHistory(UNTOUCHED);
     setKept(undefined);
     setStrip(false);
+    setBrackets(false);
     setTable(false);
     setInspecting(undefined);
     setMetering(undefined);
@@ -458,10 +462,19 @@ export function App() {
             }}
           />
         )}
+        {brackets && info && (
+          <Brackets
+            recipe={made} longEdge={LONG_EDGE} shape={info.width / info.height} onProblem={setProblem}
+            onPick={(ev) => {
+              view({});
+              change({ ...recipe, exposureEV: third(ev) });
+            }}
+          />
+        )}
         {table && info && (
           <LightTable recipe={recipe} negative={info.negativePixels} settled={settled} quickEdge={LONG_EDGE} sharpEdge={sharpEdge.current} onProblem={setProblem} />
         )}
-        <div className={kept ? "prints pair" : "prints"} hidden={!info || strip || table}>
+        <div className={kept ? "prints pair" : "prints"} hidden={!info || strip || brackets || table}>
           {kept && (
             <figure>
               <canvas ref={keptCanvas} hidden={!!closeUp} aria-label="Kept print" role="img" />
@@ -545,6 +558,9 @@ export function App() {
             <h2>Expose</h2>
             <Slider id="exposure" label="Film exposure" min={-5} max={5} step={1 / 3} value={recipe.exposureEV} show={(v) => `${stops(v)} EV`}
               onChange={(v, moving) => change({ ...recipe, exposureEV: third(v) }, moving)} />
+            <button type="button" id="brackets" className="wide" disabled={!brackets && !settled} onClick={() => view({ brackets: !brackets })}>
+              {brackets ? "Close the comparison" : "Compare five exposures"}
+            </button>
             <button type="button" id="meter" className="wide" disabled={!metering && !settled} onClick={() => (setReading(undefined), view({ metering: metering ? undefined : [0.5, 0.5] }))}>
               {metering ? "Stop metering" : "Meter from a grey spot"}
             </button>
@@ -617,7 +633,7 @@ export function App() {
               <button type="button" id="stop-comparing" disabled={busy} onClick={() => setKept(undefined)}>Stop comparing</button>
             </div>
           ) : (
-            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setTable(false), setMetering(undefined), keep())}>Keep this print to compare</button>
+            <button type="button" id="keep" className="wide" disabled={!settled || busy} onClick={() => (setStrip(false), setBrackets(false), setTable(false), setMetering(undefined), keep())}>Keep this print to compare</button>
           )}
           {exporting ? (
             <div className="row">
