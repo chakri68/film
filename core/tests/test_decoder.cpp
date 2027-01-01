@@ -111,6 +111,25 @@ int main(int argc, char** argv) {
       CHECK(std::abs(r - 2) < 0.02, "right %g", r);
     }
 
+    if (name.find("pixel8pro") != std::string::npos) {  // its white balance is given as the colour of the light
+      CHECK(d.manifest["balance"]["present"] == true && std::abs(kelvin - 5973) < 50, "%g K", kelvin);
+      double mean[3]{};  // a grey cloth
+      for (int y = d.previewHeight / 10; y < d.previewHeight * 3 / 10; ++y)
+        for (int x = d.previewWidth / 2; x < d.previewWidth * 9 / 10; ++x)
+          for (int c = 0; c < 3; ++c) mean[c] += d.preview[(size_t(y) * d.previewWidth + x) * 4 + c];
+      CHECK(std::abs(mean[0] / mean[1] - 1) < 0.06 && std::abs(mean[2] / mean[1] - 1) < 0.06, "cloth %g %g", mean[0] / mean[1], mean[2] / mean[1]);
+      // Without a usable value the photo still opens, with a warning.
+      auto spoiled = bytes;
+      const unsigned char tag[] = {0x29, 0xc6, 5, 0, 2, 0, 0, 0};
+      auto it = std::search(spoiled.begin(), spoiled.end(), std::begin(tag), std::end(tag));
+      CHECK(it != spoiled.end());
+      if (it != spoiled.end()) {
+        std::fill(it + 8, it + 12, 0xff);  // points past the end of the file
+        Decoded s = decodeRaw(spoiled.data(), spoiled.size());
+        CHECK(s.manifest["ok"] == true && s.manifest["balance"]["present"] == false && s.manifest["warnings"].dump().find("No as-shot") != std::string::npos);
+      }
+    }
+
     // truncated at half and near the end
     for (double part : {0.5, 0.97}) {
       Decoded t = decodeRaw(bytes.data(), size_t(bytes.size() * part));

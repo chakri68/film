@@ -54,8 +54,12 @@ The print slider had been taking about 50 ms in Chrome whenever the processor wa
 
 ## Not done
 
-- No Pixel 8 RAW file has been tested.
+- No RAW file from a plain Pixel 8 has been tested. One from a Pixel 8 Pro has, in daylight: see below.
 - The specification's noise handling (estimating capture noise and reducing it before the film) does not exist, and neither does a warning about it. Camera noise and film grain add up.
 - Grains have no depth, and the layers do not influence each other.
 - There is no light-table view of the negative, no metering from a patch and no dithering. Brackets are planned for later by the specification.
 - Nothing here was compared with real film or paper.
+
+## A Pixel 8 Pro file
+
+Engine 0.5.1. Newer Pixels give the white balance as the colour of the light (the DNG tag AsShotWhiteXY) instead of camera values. The decoder did not see it, so **Match camera** printed green and the highlight estimate worked from a wrong neutral. It is now read and turned into camera values with the file's own colour matrices. A grey cloth in the test photo comes out neutral. The file's optional lens-distortion correction is still not applied, and the app says so.

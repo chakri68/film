@@ -6,6 +6,7 @@
 #include <cmath>
 #include <libraw/libraw.h>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 
 namespace darkroom {
@@ -83,6 +84,30 @@ GainMap readGainMap(const uint8_t* d, size_t n) {
   return g;
 }
 
+// AsShotWhiteXY from the first directory of a DNG: the colour of the light, which newer Pixels give in place of a
+// neutral in camera values. LibRaw reads it but does not pass it on. Returns XYZ with Y = 1.
+std::optional<Vec> whiteOf(const uint8_t* d, size_t n) {
+  if (n < 8 || (d[0] != 'I' && d[0] != 'M')) return {};
+  const bool little = d[0] == 'I';
+  auto number = [&](size_t at, int bytes) {
+    uint32_t v = 0;
+    for (int i = 0; i < bytes && at + bytes <= n; ++i) v |= uint32_t(d[at + i]) << 8 * (little ? i : bytes - 1 - i);
+    return v;
+  };
+  const size_t start = number(4, 4);
+  for (uint32_t i = 0, count = number(start, 2); i < count; ++i) {
+    const size_t at = start + 2 + 12 * size_t(i);
+    if (at + 12 > n) return {};
+    if (number(at, 2) != 50729) continue;
+    const size_t values = number(at + 8, 4);
+    if (number(at + 2, 2) != 5 || number(at + 4, 4) != 2 || values + 16 > n) return {};
+    const double x = double(number(values, 4)) / number(values + 4, 4), y = double(number(values + 8, 4)) / number(values + 12, 4);
+    if (!(x > 0.05 && y > 0.05 && x + y < 1)) return {};  // also false for 0 / 0
+    return Vec{x / y, 1, (1 - x - y) / y};
+  }
+  return {};
+}
+
 void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
   auto lr = std::make_unique<LibRaw>();
   json& m = out.manifest;
@@ -156,8 +181,7 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
                  {"baselineExposureEV", dng && std::abs(col.dng_levels.baseline_exposure) < 32 ? col.dng_levels.baseline_exposure : 0.f}};
 
   // --- balance and colour
-  const bool asShot = col.cam_mul[0] > 0 && col.cam_mul[1] > 0 && col.cam_mul[2] > 0;
-  if (!asShot) warnings.push_back("No as-shot white balance. The preview uses equal gains.");
+  bool asShot = col.cam_mul[0] > 0 && col.cam_mul[1] > 0 && col.cam_mul[2] > 0;
   std::array<double, 3> gain{1, 1, 1};
   if (asShot)
     for (int c = 0; c < 3; ++c) gain[c] = col.cam_mul[c] / col.cam_mul[1];
@@ -191,7 +215,22 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
       for (int c = 0; c < 3; ++c) a[r][c] = col.cam_xyz[r][c];
     known.push_back({6504, a});
   }
-  const bool colour = !known.empty();
+  const bool colour = !known.empty(), two = known.size() == 2 && known[0].first > 0 && known[1].first > 0 && known[0].first != known[1].first;
+  auto blended = [&](double t) {
+    if (!two) return known[0].second;
+    const double w = std::clamp((1 / t - 1 / known[1].first) / (1 / known[0].first - 1 / known[1].first), 0.0, 1.0);
+    Mat a;
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 3; ++c) a[r][c] = w * known[0].second[r][c] + (1 - w) * known[1].second[r][c];
+    return a;
+  };
+  if (const auto light = dng && !asShot && colour ? whiteOf(data, size) : std::nullopt) {
+    const Vec seen = multiply(blended(kelvinOf(*light)), *light);  // what the camera records of that light
+    asShot = seen[0] > 0 && seen[1] > 0 && seen[2] > 0;
+    if (asShot)
+      for (int c = 0; c < 3; ++c) gain[c] = seen[1] / seen[c];
+  }
+  if (!asShot) warnings.push_back("No as-shot white balance. The preview uses equal gains.");
   // Camera to XYZ (D50) following the DNG colour model: find the white that the neutral implies,
   // blending the two matrices by inverse temperature, then adapt that white to D50.
   Mat toXyz{}, raw2xyz{};
@@ -200,16 +239,13 @@ void decode(const uint8_t* data, size_t size, Decoded& out, Scene* scene) {
   for (double top = *std::max_element(neutral.begin(), neutral.end()); double& v : neutral) v /= top;
   if (colour) {
     Mat a = known[0].second;
-    const bool two = known.size() == 2 && known[0].first > 0 && known[1].first > 0 && known[0].first != known[1].first;
     if (known.size() == 2 && !two) warnings.push_back("Calibration illuminants are unusual. Only the first colour matrix is used.");
     for (int i = 0; i < 30; ++i) {
       double t = kelvinOf(multiply(inverse(a), neutral));
       bool done = std::abs(t - kelvin) < 0.01;
       kelvin = t;
       if (done || !two) break;
-      double w = std::clamp((1 / t - 1 / known[1].first) / (1 / known[0].first - 1 / known[1].first), 0.0, 1.0);
-      for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 3; ++c) a[r][c] = w * known[0].second[r][c] + (1 - w) * known[1].second[r][c];
+      a = blended(t);
     }
     Vec white = multiply(inverse(a), neutral);
     double y = white[1];
