@@ -69,19 +69,20 @@ async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fu
   if (id < cancelBefore) return { ok: false, cancelled: true };
   const [x, y, w, h] = m.type === "closeUp" ? m.region : [0, 0, 0, 0]; // zeros mean the whole frame
   const longEdge = m.type === "closeUp" ? (m.longEdge ?? 0) : 0; // zero means the size of the photograph
+  const negative = m.type === "closeUp" && !!m.negative;
   const recipe = JSON.stringify(m.recipe);
-  const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES));
+  const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES, negative ? 1 : 0));
   if (!job.ok) return { ok: false, error: job.error };
   try {
-    const deep = m.type !== "closeUp" && m.format === "tiff", cancelled = () => id < cancelBefore;
+    const deep = m.type !== "closeUp" && m.format === "tiff", look = { samples: SAMPLES, deep, negative }, cancelled = () => id < cancelBefore;
     if (m.type === "estimate") {
-      const milliseconds = await crew.estimate(e, recipe, SAMPLES, deep, job, cancelled), pixels = job.width * job.height;
+      const milliseconds = await crew.estimate(e, recipe, look, job, cancelled), pixels = job.width * job.height;
       if (milliseconds === undefined) return { ok: false, cancelled: true };
       // The engine as it is now, and the finished picture: once as 16-bit values, or once as 8-bit ones and again to compress it.
       const memoryBytes = e._dk_heap() + crew.heapBytes + pixels * (deep ? 6 : 8);
       return { ok: true, estimate: { milliseconds, memoryBytes, ...(deep && { fileBytes: pixels * 6 }) } };
     }
-    const sheet = await crew.render(e, recipe, SAMPLES, deep, job, cancelled, (progress) => self.postMessage({ id, progress }));
+    const sheet = await crew.render(e, recipe, look, job, cancelled, (progress) => self.postMessage({ id, progress }));
     if (!sheet) return { ok: false, cancelled: true };
     if (m.type === "closeUp") return { ok: true, picture: { width: sheet.width, height: sheet.height, pixels: new Uint8ClampedArray(sheet.bytes.buffer) } };
     return { ok: true, file: await finished(sheet, m.format, m.note) };

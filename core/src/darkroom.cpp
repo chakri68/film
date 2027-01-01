@@ -546,7 +546,7 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   job.tileSide = std::clamp(int(kTileUm / pitch), 1, kTilePixels);
   job.columns = (region.width + job.tileSide - 1) / job.tileSide;
   job.tiles = job.columns * ((region.height + job.tileSide - 1) / job.tileSide);
-  prepareFineTransform(r);
+  prepareFineTransform(r, options.negative);
   const size_t n = size_t(region.width) * region.height;
   if (options.keepPixels) job.pixels.assign(n * 4, 255);
   if (options.keepDyes) job.dyes.assign(n * 3, 0);
@@ -554,9 +554,10 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   return {{"tiles", job_.tiles}, {"region", {region.x, region.y, region.width, region.height}}, {"width", job_.frame.width}, {"height", job_.frame.height},
           {"light", {full_.width, full_.height}}, {"umPerPixel", pitch}, {"samples", s}, {"seed", r.seed}, {"computed", computed}};
 }
-void Darkroom::prepareFineTransform(const Recipe& r) {
-  if (const std::string key = Json({r.printEV, r.cmy, r.process, r.display == Display::Proof}).dump(); key != fineTransformKey_) {
-    fineTransform_ = engine_.printTransform(r.printEV, r.cmy, r.display, r.process, 65);
+void Darkroom::prepareFineTransform(const Recipe& r, bool negative) {
+  const std::string key = negative ? "negative|" + r.process : Json({r.printEV, r.cmy, r.process, r.display == Display::Proof}).dump();
+  if (key != fineTransformKey_) {
+    fineTransform_ = negative ? engine_.lightTableTransform(r.process, 65) : engine_.printTransform(r.printEV, r.cmy, r.display, r.process, 65);
     fineTransformKey_ = key;
   }
 }
@@ -600,7 +601,7 @@ void Darkroom::beginPatches(const Json& recipe, int width, int height, int light
   const Recipe r = parseRecipe(recipe);
   job_ = {};
   job_.frame = {r, options, width, height, lightWidth, lightHeight};
-  prepareFineTransform(r);
+  prepareFineTransform(r, options.negative);
 }
 TileImage Darkroom::renderPatch(const TilePatch& patch) const { return renderTile(engine_.profiles(), grain_, fineTransform_, job_.frame, patch); }
 

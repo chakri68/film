@@ -313,6 +313,41 @@ test("the light table shows the negative and leaves the print alone", async ({ p
   expect((await savedRecipe(page)).resolved).toEqual(before.resolved);
 });
 
+test("a close-up of the negative matches native and is the same spot as in the print", async ({ page }, info) => {
+  await open(page, campfire);
+  const recipe = await savedRecipe(page);
+  await page.click("#table");
+  await page.getByRole("img", { name: "Negative on a light table" }).click();
+  const grain = page.getByRole("img", { name: "Close-up of the negative" }), note = page.locator("#table-status");
+  await expect(note).toHaveText("The negative. Actual pixels, with grain.", { timeout: 60_000 });
+  const first = await pixelsOf(page, "Close-up of the negative");
+  await slide(page, "print-exposure", 2); // the print is another, the film is not
+  await savedRecipe(page);
+  await expect(note).toHaveText("The negative. Actual pixels, with grain.", { timeout: 1500 });
+  expect(await pixelsOf(page, "Close-up of the negative")).toBe(first);
+
+  // A small part against the native engine.
+  const file = info.outputPath("recipe.json"), out = info.outputPath("negative.ppm");
+  writeFileSync(file, JSON.stringify(recipe));
+  run("reference", profiles, campfire, file, "16", out, "2000", "1500", "96", "96", "negative");
+  const native = readFileSync(out).subarray(-96 * 96 * 3);
+  const mine = await page.evaluate(async (r) => Array.from((await (window as any).darkroomCall({ type: "closeUp", recipe: r, region: [2000, 1500, 96, 96], negative: true })).picture.pixels as Uint8ClampedArray), recipe);
+  let worst = 0;
+  for (let i = 0; i < 96 * 96; i++) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(mine[4 * i + c] - native[3 * i + c]));
+  expect(worst).toBeLessThanOrEqual(1);
+
+  await page.click("#table"); // the print at the same spot, and back
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  await page.click("#table");
+  await expect(note).toHaveText("The negative. Actual pixels, with grain.", { timeout: 60_000 });
+  expect(await pixelsOf(page, "Close-up of the negative")).toBe(first);
+  await page.keyboard.press("Escape");
+  await expect(grain).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Negative on a light table" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("img", { name: "Current print" })).toBeVisible();
+});
+
 test("a meter reading puts the spot at mid grey, or says why it cannot", () => {
   const read = (light: [number, number, number], ev = 0, clipped = 0) => meter({ light, clipped }, ev);
   expect(read([-2, -2, -2]).ev).toBeCloseTo(2, 9);

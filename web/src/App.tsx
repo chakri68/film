@@ -8,7 +8,8 @@ import { MarkLayer, MarkLegend } from "./Marks";
 import { meter, type Reading } from "./meter";
 import { follow, lock, Negatives, type Negative } from "./Negatives";
 import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
-import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
+import { enlargement, longEdge, paint, placeAround, standIn } from "./region";
+import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, STOCK, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
@@ -27,11 +28,6 @@ function save(blob: Blob, name: string) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-}
-function paint(target: HTMLCanvasElement | null, { width, height, pixels }: Picture) {
-  if (!target) return;
-  if (target.width !== width || target.height !== height) (target.width = width), (target.height = height);
-  target.getContext("2d")!.putImageData(new ImageData(pixels, width, height), 0, 0);
 }
 function snapshot(source: HTMLCanvasElement): Picture {
   const { width, height } = source;
@@ -193,7 +189,7 @@ export function App() {
     });
   }, []);
 
-  const enlarged = info ? Math.max(1, CLOSE_UP_FRAME / Math.max(...info.frame)) : 1;
+  const enlarged = info ? enlargement(info.frame) : 1;
 
   useLayoutEffect(() => {
     if (kept) paint(keptCanvas.current, kept.picture);
@@ -222,10 +218,9 @@ export function App() {
 
   // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
-    if (!closeUp || !made || !info) return;
+    if (!closeUp || table || !made || !info) return;
     let current = true;
-    const [w, h] = info.frame.map((side) => Math.min(Math.round(CLOSE_UP * Math.min(1.5, screen.dots)), Math.floor(side * enlarged)));
-    const [x, y] = info.frame.map((side, i) => Math.round(closeUp[i] * side * enlarged - (i ? h : w) / 2));
+    const place = placeAround(info.frame, closeUp, screen.dots), w = place[2];
     if (closeUps.current.at !== closeUp || closeUps.current.width !== w) closeUps.current = { at: closeUp, width: w, pictures: new Map() };
     const { pictures } = closeUps.current;
     const prints = [{ recipe: made, target: closeUpCanvas.current, preview: canvas.current, report: setCloseUpState }];
@@ -235,18 +230,12 @@ export function App() {
       if (target) target.style.width = `${w / screen.dots}px`; // never stretched
       report(finished ? "done" : { done: 0, total: 1, milliseconds: 0 });
       if (finished) paint(target, finished);
-      else if (target && preview) {
-        // The small preview, enlarged, stands in until the grain is ready.
-        const [fw, fh] = info.frame.map((side) => side * enlarged);
-        const left = Math.min(Math.max(x, 0), fw - w), top = Math.min(Math.max(y, 0), fh - h);
-        (target.width = w), (target.height = h);
-        target.getContext("2d")!.drawImage(preview, (left / fw) * preview.width, (top / fh) * preview.height, (w / fw) * preview.width, (h / fh) * preview.height, 0, 0, w, h);
-      }
+      else if (target && preview) standIn(target, preview, info.frame, place);
     }
     void (async () => {
       for (const { recipe, target, report } of prints) {
         if (!pictures.has(recipe)) {
-          const r = await call({ type: "closeUp", recipe, region: [x, y, w, h], longEdge: Math.round(Math.max(...info.frame) * enlarged) }, (p) => current && report(p));
+          const r = await call({ type: "closeUp", recipe, region: place, longEdge: longEdge(info.frame) }, (p) => current && report(p));
           if (!current || r.cancelled) return;
           if (r.picture) {
             if (pictures.size >= 8) pictures.delete(pictures.keys().next().value!);
@@ -262,10 +251,10 @@ export function App() {
       current = false;
       cancelGrain();
     };
-  }, [closeUp, made, kept, screen.dots]); // info always changes together with made
+  }, [closeUp, table, made, kept, screen.dots]); // info always changes together with made
   useEffect(() => {
     if ((!closeUp && !strip && !brackets && !table && !inspecting && !metering && !saving) || exporting) return;
-    const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
+    const close = (e: KeyboardEvent) => e.key === "Escape" && view({ table: table && !!closeUp }); // from a close-up back to the whole negative
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [closeUp, strip, brackets, table, inspecting, metering, saving, exporting]);
@@ -465,7 +454,7 @@ export function App() {
   const clipped = photo ? Math.max(...photo.manifest.clipping.fraction) : 0;
   const settled = !!info && made === recipe;
   const busy = !!exporting;
-  const drawing = !!closeUp && (closeUpState !== "done" || (!!kept && keptState !== "done") || !settled);
+  const drawing = !!closeUp && !table && (closeUpState !== "done" || (!!kept && keptState !== "done") || !settled);
   const apart = kept ? differences(kept.recipe, recipe) : [];
   const can = (way: "past" | "future") => !!photo && !busy && history[way].some((r) => differences(r, recipe).length > 0);
   const grainNote = (state: Progress | "done" | undefined) =>
@@ -496,7 +485,8 @@ export function App() {
           />
         )}
         {table && info && (
-          <LightTable recipe={recipe} negative={info.negativePixels} settled={settled} quickEdge={LONG_EDGE} sharpEdge={sharpEdge.current} onProblem={setProblem} />
+          <LightTable recipe={recipe} negative={info.negativePixels} settled={settled} quickEdge={LONG_EDGE} sharpEdge={sharpEdge.current} onProblem={setProblem}
+            made={made} frame={info.frame} dots={screen.dots} closeUp={closeUp} onCloseUp={(at) => settled && !busy && view({ table: true, closeUp: at })} note={grainNote} />
         )}
         <div className={kept ? "prints pair" : "prints"} hidden={!info || strip || brackets || table}>
           {kept && (
@@ -601,7 +591,7 @@ export function App() {
               onChange={(process) => change({ ...recipe, process })}
             />
             <p className="note">Pushing adds contrast and grain. Pulling reduces both. Synthetic settings, not a real lab process.</p>
-            <button type="button" id="table" className="wide" disabled={!table && !settled} onClick={() => view({ table: !table })}>
+            <button type="button" id="table" className="wide" disabled={!table && !settled} onClick={() => view({ table: !table, closeUp })}>
               {table ? "Back to the print" : "View the negative"}
             </button>
             <Negatives
@@ -654,8 +644,8 @@ export function App() {
           </section>
         </fieldset>
         <footer>
-          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => view({ closeUp: closeUp ? undefined : inspecting ?? [0.5, 0.5] })}>
-            {closeUp ? "Back to whole print" : "Close-up with grain"}
+          <button type="button" id="close-up" className="wide" disabled={!settled || busy} onClick={() => view({ table, closeUp: closeUp ? undefined : inspecting ?? [0.5, 0.5] })}>
+            {closeUp ? `Back to whole ${table ? "negative" : "print"}` : "Close-up with grain"}
           </button>
           <button type="button" id="inspect" className="wide" disabled={!inspecting && (!settled || busy)} onClick={() => view({ inspecting: inspecting ? undefined : closeUp ?? [0.5, 0.5] })}>
             {inspecting ? "Close inspector" : "Inspect a spot"}

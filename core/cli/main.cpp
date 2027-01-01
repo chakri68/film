@@ -82,7 +82,7 @@ int main(int argc, char** argv) try {
     std::cout << r.dump() << "\n";
     return 0;
   }
-  if (cmd == "reference" && argc > 6) {  // simulated grain; the whole frame unless X Y W H are given
+  if (cmd == "reference" && argc > 6) {  // simulated grain; the whole frame unless X Y W H are given, and the print unless "negative" follows
     Darkroom d(load(argv[2]));
     openInto(d, argv[3]);
     std::ifstream rin(argv[4]);
@@ -90,6 +90,7 @@ int main(int argc, char** argv) try {
     options.samples = std::stoi(argv[5]);
     Region region;
     if (argc > 10) region = {std::stoi(argv[7]), std::stoi(argv[8]), std::stoi(argv[9]), std::stoi(argv[10])};
+    options.negative = argc > 11 && std::string(argv[11]) == "negative";
     const auto start = std::chrono::steady_clock::now();
     Json r = d.beginReference(Json::parse(rin), 0, region, options);
     std::atomic<int> next{0};

@@ -11,9 +11,9 @@ self.onmessage = (event: MessageEvent<HelperTask>) => {
     try {
       const { engine: e } = await ready;
       if (begin) {
-        const b = withString(e, begin.recipe, (p) => e._dk_helper_begin(p, begin.width, begin.height, begin.light[0], begin.light[1], begin.samples, begin.deep ? 1 : 0));
+        const b = withString(e, begin.recipe, (p) => e._dk_helper_begin(p, begin.width, begin.height, begin.light[0], begin.light[1], begin.look.samples, begin.look.deep ? 1 : 0, begin.look.negative ? 1 : 0));
         if (!b.ok) return reply({ error: b.error });
-        deep = begin.deep;
+        deep = begin.look.deep;
       }
       const [x, y, w, h] = tile, [lx, ly, lw, lh] = light;
       const began = performance.now();

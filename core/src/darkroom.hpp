@@ -32,6 +32,7 @@ struct ReferenceOptions {
   bool grain = true;    // off gives the grain-free average, for comparison
   bool keepDyes = false;  // also store mean dye amounts per pixel, for measurement
   bool sixteen = false;    // also give each tile in 16 bits per channel
+  bool negative = false;   // the negative on a light table in place of the print
   bool keepPixels = true;  // off when the tiles are rendered elsewhere
 };
 
@@ -135,7 +136,7 @@ class Darkroom {
   // Brings a light stage up to date. Returns what had to be computed.
   Json prepareLight(const Recipe& r, int longEdge, Light& light);
   Preview& developPreview(const Recipe& r, int longEdge, Json& computed);
-  void prepareFineTransform(const Recipe& r);
+  void prepareFineTransform(const Recipe& r, bool negative);
   void buildLayers(const Recipe& r, Light& light);
   void scatter(Light& light) const;
   void couple(Light& light) const;

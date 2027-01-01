@@ -8,9 +8,15 @@ export interface Job {
   height: number;
   light: [number, number];
 }
+// Film cells per pixel, 16-bit RGB instead of 8-bit RGBA, and the negative instead of the print.
+export interface Look {
+  samples: number;
+  deep: boolean;
+  negative: boolean;
+}
 export interface HelperTask {
   job: number;
-  begin?: { recipe: string; samples: number; deep: boolean; width: number; height: number; light: [number, number] };
+  begin?: { recipe: string; look: Look; width: number; height: number; light: [number, number] };
   tile: number[];
   light: number[];
   logH: Float32Array<ArrayBuffer>;
@@ -63,30 +69,30 @@ export class GrainCrew {
     }
   }
   // Undefined when cancelled. Throws when a tile fails.
-  async render(e: Engine, recipe: string, samples: number, deep: boolean, job: Job, cancelled: () => boolean, onProgress: (p: Progress) => void): Promise<Sheet | undefined> {
-    const [left, top, width, height] = job.region, began = performance.now(), each = deep ? 6 : 4;
+  async render(e: Engine, recipe: string, look: Look, job: Job, cancelled: () => boolean, onProgress: (p: Progress) => void): Promise<Sheet | undefined> {
+    const [left, top, width, height] = job.region, began = performance.now(), each = look.deep ? 6 : 4;
     const bytes = new Uint8Array(width * height * each);
     let done = 0;
-    const finished = await this.run(e, recipe, samples, deep, job, Array.from({ length: job.tiles }, (_, i) => i), cancelled, ({ tile: [x, y, w, h], pixels }) => {
+    const finished = await this.run(e, recipe, look, job, Array.from({ length: job.tiles }, (_, i) => i), cancelled, ({ tile: [x, y, w, h], pixels }) => {
       for (let row = 0; row < h; row++) bytes.set(pixels!.subarray(row * w * each, (row + 1) * w * each), ((y - top + row) * width + x - left) * each);
       onProgress({ done: ++done, total: job.tiles, milliseconds: performance.now() - began });
     });
     return finished ? { width, height, bytes } : undefined;
   }
   // Expected milliseconds for the whole job, from real tiles spread over the frame.
-  async estimate(e: Engine, recipe: string, samples: number, deep: boolean, job: Job, cancelled: () => boolean): Promise<number | undefined> {
+  async estimate(e: Engine, recipe: string, look: Look, job: Job, cancelled: () => boolean): Promise<number | undefined> {
     if (!this.helpers.length) this.hire();
     const count = Math.min(job.tiles, 12 * this.helpers.length);
     // Steps of the golden ratio cover rows and columns evenly.
     const tiles = [...new Set(Array.from({ length: count }, (_, i) => Math.floor((((i + 0.5) * 0.6180339887) % 1) * job.tiles)))];
     const times: number[] = [];
     // The first tiles also start the helpers, so they do not count.
-    const warm = await this.run(e, recipe, samples, deep, job, tiles.slice(0, this.helpers.length), cancelled, () => {});
-    if (!warm || !(await this.run(e, recipe, samples, deep, job, tiles, cancelled, (r) => times.push(r.milliseconds!)))) return undefined;
+    const warm = await this.run(e, recipe, look, job, tiles.slice(0, this.helpers.length), cancelled, () => {});
+    if (!warm || !(await this.run(e, recipe, look, job, tiles, cancelled, (r) => times.push(r.milliseconds!)))) return undefined;
     return (times.reduce((a, b) => a + b, 0) / times.length) * (job.tiles / this.helpers.length);
   }
   // False when cancelled.
-  private async run(e: Engine, recipe: string, samples: number, deep: boolean, job: Job, tiles: number[], cancelled: () => boolean, onTile: (r: HelperResult) => void): Promise<boolean> {
+  private async run(e: Engine, recipe: string, look: Look, job: Job, tiles: number[], cancelled: () => boolean, onTile: (r: HelperResult) => void): Promise<boolean> {
     if (!this.helpers.length) this.hire();
     const id = ++this.job;
     let next = 0, done = 0;
@@ -101,7 +107,7 @@ export class GrainCrew {
           const at = e._dk_job_patch_data(), bytes = 12 * patch.light[2] * patch.light[3];
           const logH = new Float32Array(e.HEAPU8.slice(at, at + bytes).buffer);
           const task: HelperTask = { job: id, tile: patch.tile, light: patch.light, logH };
-          if (helper.job !== id) task.begin = { recipe, samples, deep, width: job.width, height: job.height, light: job.light };
+          if (helper.job !== id) task.begin = { recipe, look, width: job.width, height: job.height, light: job.light };
           helper.job = id;
           helper.queued++;
           helper.worker.postMessage(task, [logH.buffer]);

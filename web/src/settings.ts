@@ -49,7 +49,7 @@ export function differences(a: Recipe, b: Recipe) {
 }
 
 // Everything that shapes a negative, compared exactly. Print settings and the way of showing it are left out.
-const film = (r: Recipe) => JSON.stringify([r.source.balance, r.reconstruction.highlights, r.reconstruction.maxExtensionEV, r.reconstruction.noise ?? "measured", r.stock, r.exposureEV, r.process, r.seed]);
+export const film = (r: Recipe) => JSON.stringify([r.source.balance, r.reconstruction.highlights, r.reconstruction.maxExtensionEV, r.reconstruction.noise ?? "measured", r.stock, r.exposureEV, r.process, r.seed]);
 export const sameNegative = (a: Recipe, b: Recipe) => film(a) === film(b);
 // One line for each negative: exposure, development, and whatever else is not the same in all of them.
 export function filmNotes(all: Recipe[]) {

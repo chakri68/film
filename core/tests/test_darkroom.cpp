@@ -528,6 +528,33 @@ int main(int argc, char** argv) {
     t.lightTable(brighter, 96);
     CHECK(t.tablePixels() != negative);
     CHECK(t.render(r, 96)["printPixels"] == print["printPixels"] && untouched.render(r, 96)["printPixels"] == print["printPixels"]);
+    // A close-up of the negative: the same film as in the print, in the colours of the table, whatever the print settings.
+    {
+      std::vector<uint8_t> flat(64 * 48 * 4, 255);
+      for (size_t i = 0; i < flat.size(); ++i) flat[i] = i % 4 < 3 ? 118 : 255;
+      Darkroom f(e);
+      f.openPicture(flat.data(), 64, 48);
+      auto close = [&](const Json& settings, bool table) {
+        ReferenceOptions options;
+        options.samples = 16, options.negative = table, options.keepDyes = true;
+        const Json job = f.beginReference(settings, 4000, {1900, 1400, 96, 96}, options);
+        for (int i = 0; i < job["tiles"]; ++i) f.renderReferenceTile(i);
+        return std::pair{f.referencePixels(), f.referenceDyes()};
+      };
+      const auto before = close(r, false), film = close(r, true), again = close(other, true), after = close(r, false);
+      CHECK(before.first == after.first && film.first == again.first && film.first != before.first);
+      CHECK(film.second == before.second, "the print and the negative came from different film");
+      f.setPreviewGrain(false);
+      f.lightTable(r, 64);
+      for (int c = 0; c < 3; ++c) {
+        double mean = 0, square = 0;
+        for (size_t i = c; i < film.first.size(); i += 4) mean += film.first[i], square += double(film.first[i]) * film.first[i];
+        const double n = film.first.size() / 4.0, smooth = f.tablePixels()[4 * (24 * 64 + 32) + c];
+        mean /= n;
+        CHECK(std::abs(mean - smooth) < 2, "channel %d: %g in the close-up, %g on the table", c, mean, smooth);
+        CHECK(square / n - mean * mean > 1, "no grain in channel %d", c);
+      }
+    }
     Darkroom empty(e);
     bool refused = false;
     try { empty.lightTable(r, 96); } catch (const std::runtime_error&) { refused = true; }

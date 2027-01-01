@@ -16,11 +16,11 @@ export interface Engine {
   _dk_mark_pixels(): number;
   _dk_inspect(recipe: number, longEdge: number, x: number, y: number): number;
   _dk_pixels(): number;
-  _dk_job_begin(recipe: number, longEdge: number, x: number, y: number, w: number, h: number, samples: number): number;
+  _dk_job_begin(recipe: number, longEdge: number, x: number, y: number, w: number, h: number, samples: number, negative: number): number;
   _dk_job_patch(index: number): number;
   _dk_job_patch_data(): number;
   _dk_job_end(): void;
-  _dk_helper_begin(recipe: number, w: number, h: number, lightW: number, lightH: number, samples: number, sixteen: number): number;
+  _dk_helper_begin(recipe: number, w: number, h: number, lightW: number, lightH: number, samples: number, sixteen: number, negative: number): number;
   _dk_helper_tile(x: number, y: number, w: number, h: number, lx: number, ly: number, lw: number, lh: number, light: number): number;
   _dk_helper_pixels(): number;
   _dk_helper_deep(): number;
