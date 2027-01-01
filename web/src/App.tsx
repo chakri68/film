@@ -5,12 +5,12 @@ import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
 import { MarkLayer, MarkLegend } from "./Marks";
 import { meter, type Reading } from "./meter";
-import { follow, lock, Negatives, type Negative } from "./Negatives";
+import { ContactSheet, follow, isPrintOf, lock, LockControls, reduced, type Negative, type Thumbs } from "./Negatives";
 import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
 import { merge, projectText, readSaved, type Saved } from "./project";
 import { enlargement, longEdge, paint, placeAround, standIn } from "./region";
 import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, filmOf, isVivid, load, type FileFormat, type Recipe } from "./recipe";
-import { COLOUR, DEVELOPMENT, differences, DISPLAY, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third } from "./settings";
+import { COLOUR, DEVELOPMENT, differences, DISPLAY, film as filmKey, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
 interface Photo {
@@ -85,6 +85,7 @@ export function App() {
   latest.current = recipe;
   const [history, setHistory] = useState(UNTOUCHED);
   const [negatives, setNegatives] = useState<Negative[]>([]); // locked ones of this photo
+  const [thumbs, setThumbs] = useState<Thumbs>(new Map());
   const stored = useRef(""); // the locked negatives as last saved or opened
   const unsaved = negatives.length > 0 && JSON.stringify(negatives) !== stored.current;
   useEffect(() => {
@@ -204,6 +205,13 @@ export function App() {
   useLayoutEffect(() => {
     if (kept) paint(keptCanvas.current, kept.picture);
   }, [kept]);
+
+  // The newest print of a locked negative is also its picture on the contact sheet.
+  useEffect(() => {
+    if (!made || !canvas.current || !negatives.some((n) => isPrintOf(n, made))) return;
+    const picture = reduced(canvas.current);
+    setThumbs((all) => new Map(all).set(filmKey(made), picture));
+  }, [made, negatives]);
 
   // Once settled, the print is drawn again with one pixel for each pixel of the screen, so nothing is stretched.
   useEffect(() => {
@@ -358,9 +366,11 @@ export function App() {
       const saved = current(opened.recipe), added = opened.negatives.map((n) => ({ ...n, recipe: current(n.recipe) }));
       // The engine checks every value before the controls or the current print change.
       const refused = (error?: string) => (setProblem(`The ${opened.what} was not applied. ${error}`), false);
+      const small = new Map<string, Picture>();
       for (const n of added) {
-        const checked = await call({ type: "render", recipe: n.recipe, longEdge: 64, draft: false });
+        const checked = await call({ type: "render", recipe: n.recipe, longEdge: 240, draft: false });
         if (!checked.ok) return refused(`Negative ${n.number}: ${checked.error}`);
+        small.set(filmKey(n.recipe), checked.picture!);
       }
       const keeping = opened.kept && current(opened.kept), again = keeping && (await call({ type: "render", recipe: keeping, longEdge: LONG_EDGE, draft: false }));
       if (again && !again.ok) return refused(`Kept print: ${again.error}`);
@@ -374,6 +384,7 @@ export function App() {
         const all = merge(mine, added);
         if (!mine.length) stored.current = JSON.stringify(all);
         setNegatives(all);
+        setThumbs((now) => new Map([...small, ...now])); // those of negatives locked here are newer
         setKept(keeping && again?.picture ? { recipe: keeping, picture: again.picture } : undefined);
       }
       const reasons = [
@@ -402,6 +413,7 @@ export function App() {
     window.clearTimeout(settle.current);
     setHistory(UNTOUCHED);
     setNegatives([]);
+    setThumbs(new Map());
     setKept(undefined);
     setStrip(false);
     setBrackets(false);
@@ -475,6 +487,7 @@ export function App() {
   const { print } = recipe;
   const filter = (i: number, v: number) => print.filterCMY.map((old, k) => (k === i ? v : old)) as [number, number, number];
   const clipped = photo ? Math.max(...photo.manifest.clipping.fraction) : 0;
+  const contact = negatives.length > 0 && !inspecting; // the inspector needs the room
   const film = filmOf(recipe);
   // Only when the camera is sure enough: light between lamps and daylight suits either film.
   const light = photo?.manifest.balance?.present && recipe.source.balance !== "as-shot" ? photo.manifest.balance.estimatedKelvin : undefined;
@@ -490,7 +503,7 @@ export function App() {
   return (
     <main>
       <section
-        className={inspecting ? "easel inspecting" : metering ? "easel metering" : "easel"} aria-label="Print"
+        className={`easel${inspecting ? " inspecting" : metering ? " metering" : ""}${contact ? " with-contact" : ""}`} aria-label="Print"
         style={info && ({ "--shape": info.width / info.height, "--most": `${info.frame[0] / screen.dots}px` } as CSSProperties)}
       >
         {strip && (
@@ -555,6 +568,7 @@ export function App() {
             )}
           </figure>
         </div>
+        {contact && <ContactSheet all={negatives} thumbs={thumbs} recipe={recipe} disabled={busy} onPick={(n) => change({ ...n.recipe, render: recipe.render })} />}
         {inspecting && photo && <Inspector spot={spot} recipe={recipe} manifest={photo.manifest} outOfRange={info?.outOfRangeShare ?? 0} />}
         {!info && <p className="empty">Open a RAW file. JPEG and PNG also work, with an approximate result.</p>}
       </section>
@@ -625,11 +639,10 @@ export function App() {
             <button type="button" id="table" className="wide" disabled={!table && !settled} onClick={() => view({ table: !table, closeUp })}>
               {table ? "Back to the print" : "View the negative"}
             </button>
-            <Negatives
+            <LockControls
               all={negatives} recipe={recipe} settled={settled}
               onLock={() => setNegatives(lock(negatives, recipe))}
               onUnlock={(n) => setNegatives(negatives.filter((other) => other !== n))}
-              onPick={(n) => change({ ...n.recipe, render: recipe.render })}
             />
           </section>
           <section>

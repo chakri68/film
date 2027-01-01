@@ -58,7 +58,8 @@ export function filmNotes(all: Recipe[]) {
   const lists = all.map((r) => describe({ ...r, print: all[0].print, render: all[0].render }));
   return all.map((r, n) => {
     const others = lists[n].filter(([label, value], i) => label !== "Film exposure" && label !== "Development" && lists.some((list) => list[i][1] !== value));
-    const developed = { "pull-one": "pulled 1 stop", normal: "normal development", "push-one": "pushed 1 stop" }[r.process];
-    return [`${stops(r.exposureEV)} EV`, developed, ...others.map(([label, value]) => `${label.toLowerCase()}: ${value.toLowerCase()}`)].join(", ");
+    const developed = { "pull-one": "pulled 1 stop", normal: "normal", "push-one": "pushed 1 stop" }[r.process];
+    const stock = others.filter(([label]) => label === "Film").map(([, value]) => value);
+    return [...stock, `${stops(r.exposureEV)} EV`, developed, ...others.filter(([label]) => label !== "Film").map(([label, value]) => `${label.toLowerCase()}: ${value.toLowerCase()}`)].join(", ");
   });
 }

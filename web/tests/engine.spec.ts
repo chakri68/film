@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -701,7 +701,7 @@ test("a locked negative stays as it was while others are tried", async ({ page }
   await slide(page, "print-exposure", 2);
   await savedRecipe(page); // settled
   await page.click("#lock");
-  await expect(locked).toHaveText(["Negative 10 EV, normal development"]);
+  await expect(locked).toHaveText(["Negative 1 0 EV, normal"]);
   await slide(page, "yellow", 2); // printing goes on, from the same negative
   const first = await savedRecipe(page);
   await expect(page.locator("#lock-note")).toContainText("Printing from negative 1.");
@@ -713,7 +713,7 @@ test("a locked negative stays as it was while others are tried", async ({ page }
   expect(second.resolved!.negative).not.toBe(first.resolved!.negative);
   await expect(page.locator("#lock-note")).toContainText("a new negative, not locked yet");
   await page.click("#lock");
-  await expect(locked).toHaveText(["Negative 10 EV, normal development", "Negative 2−1 EV, pushed 1 stop"]);
+  await expect(locked).toHaveText(["Negative 1 0 EV, normal", "Negative 2 −1 EV, pushed 1 stop"]);
   await expect(locked.nth(1)).toHaveAttribute("aria-current", "true");
 
   await locked.nth(0).click(); // the same negative and the print last made from it, to the last pixel
@@ -780,6 +780,7 @@ test("a project brings back all the work in a fresh browser", async ({ page, bro
   await expect(problem(fresh)).toHaveCount(0);
   expect(await savedRecipe(fresh)).toEqual(last);
   expect(await locked(fresh).allInnerTexts()).toEqual(labels);
+  for (const i of [0, 1]) expect(await fresh.locator(".contact canvas").nth(i).evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data.reduce((most, v, k) => (k % 4 < 3 ? Math.max(most, v) : most), 0))).toBeGreaterThan(100); // not blank
   await expect.poll(() => pixelsOf(fresh, "Kept print")).toBe(keptPixels);
   await locked(fresh).nth(0).click();
   expect(await savedRecipe(fresh)).toEqual(first);
@@ -804,6 +805,49 @@ test("a project brings back all the work in a fresh browser", async ({ page, bro
     expect(await savedRecipe(page)).toEqual(last);
     await expect(locked(page)).toHaveCount(3);
   }
+});
+
+test("the contact sheet shows each locked negative as last printed", async ({ page }) => {
+  await open(page, campfire);
+  const thumb = (i: number) => page.locator(".contact canvas").nth(i);
+  // Mean colour of a thumbnail, and of the whole print on screen.
+  const mean = (at: Locator) => at.evaluate((c: HTMLCanvasElement) => {
+    const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height), sum = [0, 0, 0];
+    for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[i % 4] += data[i];
+    return sum.map((v) => v / (data.length / 4));
+  });
+  const print = page.getByRole("img", { name: "Current print" });
+  const same = async (i: number) => expect.poll(async () => {
+    const [a, b] = [await mean(thumb(i)), await mean(print)];
+    return Math.max(...a.map((v, c) => Math.abs(v - b[c])));
+  }).toBeLessThan(1.5);
+  await page.click("#lock");
+  await same(0);
+  const before = await mean(thumb(0));
+  await slide(page, "print-exposure", 4); // follows the print while it is on this negative
+  await savedRecipe(page);
+  await same(0);
+  const darker = await mean(thumb(0));
+  expect(darker[0]).toBeLessThan(before[0] - 5);
+  await page.getByText("Day 160D", { exact: true }).click();
+  await savedRecipe(page);
+  expect(await mean(thumb(0))).toEqual(darker); // and not when it is not
+  await page.click("#lock");
+  await same(1);
+  // Everything fits: the print is above the sheet, and both are in the window.
+  const [top, sheet] = [(await print.boundingBox())!, (await page.locator(".contact").boundingBox())!];
+  expect(top.y + top.height).toBeLessThanOrEqual(sheet.y);
+  expect(sheet.y + sheet.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await page.click("#close-up"); // another negative can be looked at in the same place
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  const day = await pixelsOf(page, "Close-up with grain");
+  await page.locator(".contact button").nth(0).click();
+  await savedRecipe(page);
+  await expect(share(page)).toHaveText("Actual pixels, with grain.", { timeout: 60_000 });
+  expect(await pixelsOf(page, "Close-up with grain")).not.toBe(day);
+  await page.keyboard.press("Escape");
+  await page.click("#inspect");
+  await expect(page.locator(".contact")).toHaveCount(0);
 });
 
 test("an opened recipe can be undone", async ({ page }) => {

@@ -5,8 +5,9 @@ body { margin: 0; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100vh; }
 .easel { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 28px; min-width: 0; min-height: 0; }
 /* A print fills the room there is, up to the photo's own pixels. --shape and --most come from the photo. */
-.easel { --room: calc(100vh - 56px); }
-.easel figure:has(figcaption) { --room: calc(100vh - 116px); }
+.easel { --below: 0px; --room: calc(100vh - 56px - var(--below)); }
+.easel.with-contact { --below: 174px; grid-template-rows: minmax(0, 1fr) auto; align-content: center; }
+.easel figure:has(figcaption) { --room: calc(100vh - 116px - var(--below)); }
 .prints, .easel figure { width: 100%; }
 .sheet, .strip, .easel figure > canvas { width: min(100%, var(--room) * var(--shape, 1), var(--most, 100%)); }
 .sheet canvas, .strip canvas { width: 100%; }
@@ -44,11 +45,14 @@ figcaption strong { color: #dedede; font-weight: 600; }
 .mark-white { background: #3987e5; }
 .mark-black { background: #c98500; }
 .project { margin-top: 8px; }
-.negatives { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.negatives button { width: 100%; display: grid; text-align: left; background: none; }
-.negatives span { color: #a8a8a8; font-size: 13px; }
-.negatives strong { font-weight: 600; }
-.negatives [aria-current] { border-color: #dedede; box-shadow: inset 3px 0 0 #dedede; }
+.contact { list-style: none; margin: 20px 0 0; padding: 3px; display: flex; gap: 12px; max-width: 100%; overflow-x: auto; }
+.contact button { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; padding: 0; width: 132px; text-align: left; background: none; border: 0; border-radius: 0; color: #a8a8a8; }
+.contact button:hover:enabled { background: none; color: #fff; }
+.contact canvas { width: 132px; height: 88px; object-fit: contain; object-position: left; display: block; }
+.contact span, .contact small { display: block; font-size: 12.5px; line-height: 1.35; }
+.contact strong { font-weight: 600; }
+.contact small { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: 2.7em; }
+.contact [aria-current] { color: #fff; box-shadow: 0 3px 0 #dedede; }
 footer .row { align-items: center; margin-bottom: 8px; }
 footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 #cancel { flex: 0 0 auto; }
