@@ -83,11 +83,11 @@ EMSCRIPTEN_KEEPALIVE const char* dk_inspect(const char* recipe, int longEdge, do
   });
 }
 // One engine holds the photograph and hands out patches of light; helpers turn them into tiles.
-EMSCRIPTEN_KEEPALIVE const char* dk_job_begin(const char* recipe, int longEdge, int x, int y, int width, int height, int samples, int negative) {
+EMSCRIPTEN_KEEPALIVE const char* dk_job_begin(const char* recipe, int longEdge, int x, int y, int width, int height, int samples, int negative, int fast) {
   return guarded([&] {
     if (!room) throw std::runtime_error("Profiles are not loaded.");
     ReferenceOptions options;
-    options.samples = samples, options.keepPixels = false, options.negative = negative != 0;
+    options.samples = samples, options.keepPixels = false, options.negative = negative != 0, options.fast = fast != 0;
     Json r = room->beginReference(Json::parse(recipe), longEdge, {x, y, width, height}, options);
     r["ok"] = true;
     return r;
@@ -102,11 +102,11 @@ EMSCRIPTEN_KEEPALIVE const char* dk_job_patch(int index) {
 }
 EMSCRIPTEN_KEEPALIVE const float* dk_job_patch_data() { return patch.logH.data(); }
 EMSCRIPTEN_KEEPALIVE void dk_job_end() { room->endReference(); }
-EMSCRIPTEN_KEEPALIVE const char* dk_helper_begin(const char* recipe, int width, int height, int lightWidth, int lightHeight, int samples, int sixteen, int negative) {
+EMSCRIPTEN_KEEPALIVE const char* dk_helper_begin(const char* recipe, int width, int height, int lightWidth, int lightHeight, int samples, int sixteen, int negative, int fast) {
   return guarded([&] {
     if (!room) throw std::runtime_error("Profiles are not loaded.");
     ReferenceOptions options;
-    options.samples = samples, options.sixteen = sixteen != 0, options.negative = negative != 0;
+    options.samples = samples, options.sixteen = sixteen != 0, options.negative = negative != 0, options.fast = fast != 0;
     room->beginPatches(Json::parse(recipe), width, height, lightWidth, lightHeight, options);
     return Json{{"ok", true}};
   });

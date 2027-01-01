@@ -8,11 +8,12 @@ export interface Job {
   height: number;
   light: [number, number];
 }
-// Film cells per pixel, 16-bit RGB instead of 8-bit RGBA, and the negative instead of the print.
+// Film cells per pixel, 16-bit RGB instead of 8-bit RGBA, the negative instead of the print, and no single grains.
 export interface Look {
   samples: number;
   deep: boolean;
   negative: boolean;
+  fast: boolean;
 }
 export interface HelperTask {
   job: number;
@@ -82,7 +83,7 @@ export class GrainCrew {
   // Expected milliseconds for the whole job, from real tiles spread over the frame.
   async estimate(e: Engine, recipe: string, look: Look, job: Job, cancelled: () => boolean): Promise<number | undefined> {
     if (!this.helpers.length) this.hire();
-    const count = Math.min(job.tiles, 12 * this.helpers.length);
+    const count = Math.min(job.tiles, (look.fast ? 3 : 12) * this.helpers.length);
     // Steps of the golden ratio cover rows and columns evenly.
     const tiles = [...new Set(Array.from({ length: count }, (_, i) => Math.floor((((i + 0.5) * 0.6180339887) % 1) * job.tiles)))];
     const times: number[] = [];

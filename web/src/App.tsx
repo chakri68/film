@@ -11,7 +11,7 @@ import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from
 import { merge, projectText, readSaved, type Saved } from "./project";
 import { enlargement, longEdge, paint, placeAround, standIn } from "./region";
 import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, filmOf, isVivid, load, type FileFormat, type Recipe } from "./recipe";
-import { COLOUR, DEVELOPMENT, differences, DISPLAY, film as filmKey, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third } from "./settings";
+import { COLOUR, DEVELOPMENT, differences, DISPLAY, film as filmKey, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third, MAKING, MAKING_NOTES } from "./settings";
 import { TestStrip } from "./TestStrip";
 
 interface Photo {
@@ -104,6 +104,8 @@ export function App() {
   const [saving, setSaving] = useState(false); // choosing how to save at full size
   const [format, setFormat] = useState<FileFormat>("jpeg");
   const [withRecipe, setWithRecipe] = useState(true);
+  const [making, setMaking] = useState<"accurate" | "quick">("accurate"); // never changed but by the user
+  const quick = making === "quick";
   const [estimate, setEstimate] = useState<Reply["estimate"]>();
   const [exporting, setExporting] = useState<Progress>();
   const closeUpCanvas = useRef<HTMLCanvasElement>(null);
@@ -296,7 +298,7 @@ export function App() {
     setEstimate(undefined);
     if (!saving || !made) return;
     let current = true;
-    void call({ type: "estimate", recipe: made, format }).then((r) => {
+    void call({ type: "estimate", recipe: made, format, quick }).then((r) => {
       if (!current || r.cancelled) return;
       if (r.estimate) setEstimate(r.estimate);
       else setProblem(r.error ?? "The time could not be estimated.");
@@ -305,7 +307,7 @@ export function App() {
       current = false;
       cancelGrain();
     };
-  }, [saving, made, format]);
+  }, [saving, made, format, quick]);
   const looking = !!inspecting || !!metering;
   useEffect(() => {
     if (!looking) return;
@@ -473,10 +475,10 @@ export function App() {
     if (!photo || !made || !settled) return;
     setProblem("");
     setExporting({ done: 0, total: 1, milliseconds: 0 });
-    const r = await call({ type: "fullSize", recipe: made, format, note: fileNote(resolved(), withRecipe) }, setExporting);
+    const r = await call({ type: "fullSize", recipe: made, format, quick, note: fileNote(resolved(), withRecipe, quick) }, setExporting);
     setExporting(undefined);
     if (r.file) {
-      save(r.file, `${stem(photo.name)}-print-full.${{ jpeg: "jpg", tiff: "tif", png: "png" }[format]}`);
+      save(r.file, `${stem(photo.name)}-print-full${quick ? "-quick" : ""}.${{ jpeg: "jpg", tiff: "tif", png: "png" }[format]}`);
       setSaving(false);
     }
     else if (!r.cancelled) setProblem(`The full-size print could not be made. ${r.error}`);
@@ -710,13 +712,15 @@ export function App() {
           )}
           {exporting ? (
             <div className="row">
-              <p id="export-status" role="status">Making full-size print, {percent(exporting)}</p>
+              <p id="export-status" role="status">Making {quick ? "quick " : ""}full-size print, {percent(exporting)}</p>
               <button type="button" id="cancel" onClick={cancelGrain}>Cancel</button>
             </div>
           ) : saving && photo ? (
             <section id="saving" aria-label="Save full size">
               <Choice label="File type" value={format} options={FORMATS} onChange={setFormat} />
               <p className="note">{FORMAT_NOTES[format]}</p>
+              <Choice label="Grain" value={making} options={MAKING} onChange={setMaking} />
+              <p className="note" id="making-note">{MAKING_NOTES[making]}</p>
               <label className="check"><input type="checkbox" id="with-recipe" checked={withRecipe} onChange={(e) => setWithRecipe(e.target.checked)} /> Put the recipe in the file</label>
               <p className="note">{withRecipe ? "Open saved can then read the settings back from the picture." : "The file will not say how it was made."} Camera details and location are never included.</p>
               <p id="estimate" role="status">
@@ -730,7 +734,7 @@ export function App() {
               </div>
             </section>
           ) : (
-            <button type="button" className="primary wide" id="save-full" disabled={!settled || drawing} onClick={() => view({ saving: true })}>Save full size…</button>
+            <button type="button" className="primary wide" id="save-full" disabled={!settled || drawing} onClick={() => (setMaking("accurate"), view({ saving: true }))}>Save full size…</button>
           )}
           <div className="row">
             <button type="button" id="save-print" disabled={!settled} onClick={savePrint}>Save small</button>
@@ -738,7 +742,7 @@ export function App() {
           </div>
           <button type="button" id="save-project" className="wide project" disabled={!settled} onClick={saveProject}>Save project</button>
           <p className="note">A project holds your settings, locked negatives and kept print. Keep it with the photo, which is not inside. Open saved brings it back.</p>
-          <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and full-size prints draw the grains one by one. Full size can take several minutes. Files stay on this computer.</p>
+          <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and accurate full-size prints draw the grains one by one, which can take minutes at full size. Files stay on this computer.</p>
           {offline && <p className="note" id="offline">The darkroom is stored in this browser, so it also opens without internet.</p>}
           <p className="note"><a href="https://github.com/chakri68/film">Source code</a> · <a href="/wasm/licences.txt">Open-source licences</a></p>
         </footer>

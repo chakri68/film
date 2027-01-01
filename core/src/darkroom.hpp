@@ -37,6 +37,7 @@ struct ReferenceOptions {
   bool sixteen = false;    // also give each tile in 16 bits per channel
   bool negative = false;   // the negative on a light table in place of the print
   bool keepPixels = true;  // off when the tiles are rendered elsewhere
+  bool fast = false;       // no single grains: variation of the right strength and softness instead, for prints only
 };
 
 // Everything a tile needs besides the profiles, so that another engine without the photograph can
@@ -57,6 +58,17 @@ struct TileImage {
   std::vector<uint16_t> deep;   // RGB, when asked for
   std::vector<float> dyes;
 };
+// What the fast path needs for one process and pixel size, made once for a job.
+struct FastTables {
+  static constexpr int kSteps = 4096;
+  std::array<float, 3> low{}, scale{};
+  std::array<std::vector<float>, 3> dye, spread;  // mean dye and its variation from pixel to pixel, by exposure
+  static constexpr int kReach = 4;
+  using Weights = std::array<float, kReach + 1>;  // of a pixel and of those up to four away on each side
+  std::array<Weights, 3> blur{}, soften{};        // of the picture and of the variation, by layer
+};
+FastTables fastTables(const Profiles& p, const GrainModel& grain, const FrameJob& job);
+TileImage renderFastTile(const FastTables& tables, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch);
 TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch);
 
 // One open photograph. Each stage is kept under a key of the inputs that affect it.
@@ -138,6 +150,7 @@ class Darkroom {
   };
   struct Job {
     const Film* film = nullptr;
+    FastTables fast;  // when asked for
     FrameJob frame;
     Region region;
     int tiles = 0, columns = 0, tileSide = 0;

@@ -13,9 +13,10 @@ export type Request =
   | { type: "inspect"; recipe: Recipe; longEdge: number; at: [number, number] }
   // Simulated grain. A close-up of part of the frame [x, y, width, height] printed at longEdge, or the whole frame as a file with a note inside. A close-up can show the negative instead.
   | { type: "closeUp"; recipe: Recipe; region: [number, number, number, number]; longEdge?: number; negative?: boolean }
-  | { type: "fullSize"; recipe: Recipe; format: FileFormat; note: string }
+  // `quick` leaves out the single grains, see docs/quick-prints.md.
+  | { type: "fullSize"; recipe: Recipe; format: FileFormat; quick: boolean; note: string }
   // How long that would take and what it needs, from a sample of its tiles.
-  | { type: "estimate"; recipe: Recipe; format: FileFormat };
+  | { type: "estimate"; recipe: Recipe; format: FileFormat; quick: boolean };
 
 export interface Picture {
   width: number;

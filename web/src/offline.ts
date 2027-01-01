@@ -1,3 +1,5 @@
+import { call } from "./engine";
+
 // Once visited, the app opens without internet. A newer version takes over when the page opens, and never while
 // someone is working: then it waits for the next visit.
 let working = false;
@@ -14,6 +16,8 @@ export async function keepOffline(onReady: () => void) {
   };
   serviceWorker.addEventListener("controllerchange", () => switching && !working && location.reload());
   try {
+    // Chrome may never finish switching while this page still loads its files, so let the engine start first.
+    await Promise.race([call({ type: "start" }), new Promise((resolve) => setTimeout(resolve, 10_000))]);
     const registration = await serviceWorker.register("/sw.js");
     offer(registration.waiting);
     registration.addEventListener("updatefound", () => {

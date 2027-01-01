@@ -185,6 +185,11 @@ double GrainModel::cloudSigma(int layer, const std::string& process) const {
   }
   return total > 0 ? std::sqrt(s / total) : 0;
 }
+float noiseAt(uint32_t seed, int layer, int x, int y) {
+  Random random{mix(mix(seed, 0x66617374 + uint64_t(layer)), uint64_t(uint32_t(y)) << 32 | uint32_t(x))};
+  const int heads = std::popcount(random.next());  // as in coarseGrain()
+  return (float(heads - 32) + float(random.next() >> 40) * 0x1p-24f - 0.5f) * float(1 / std::sqrt(16 + 1.0 / 12));
+}
 std::vector<float> coarseGrain(uint32_t seed, int width, int height, double pitch, const std::array<double, 3>& sigmaUm) {
   std::vector<float> out(size_t(width) * height * 3);
   Random random{mix(seed, 0x70726576)};

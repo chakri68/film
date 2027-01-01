@@ -526,6 +526,7 @@ Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
 
 namespace {
 constexpr int kTilePixels = 64;       // at most this many output pixels to a side
+constexpr int kFastTilePixels = 256;  // without single grains, handing tiles over takes longer than making small ones
 constexpr double kTileUm = 500;       // and about this much film, which sets the time per tile
 struct Decode {  // encoded sRGB, 0 to 1, to light
   std::array<float, 4097> v;
@@ -552,6 +553,7 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   const int source = std::max(scene_.width, scene_.height);
   if (longEdge == 0) longEdge = source;
   if (longEdge < 16 || longEdge > 20000) throw std::runtime_error("The print size must be between 16 and 20000 pixels.");
+  if (options.fast && options.negative) throw std::runtime_error("The fast path makes prints only.");
   job_ = {};
   const Json computed = prepareLight(r, longEdge, full_);
   Job job;
@@ -566,10 +568,11 @@ Json Darkroom::beginReference(const Json& recipe, int longEdge, Region region, R
   region.y = std::clamp(region.y, 0, f.height - region.height);
   const double pitch = gateMm(f.width, f.height)[0] * 1000 / f.width;
   job.region = region;
-  job.tileSide = std::clamp(int(kTileUm / pitch), 1, kTilePixels);
+  job.tileSide = options.fast ? kFastTilePixels : std::clamp(int(kTileUm / pitch), 1, kTilePixels);
   job.columns = (region.width + job.tileSide - 1) / job.tileSide;
   job.tiles = job.columns * ((region.height + job.tileSide - 1) / job.tileSide);
   prepareFineTransform(r, options.negative);
+  if (options.fast) job.fast = fastTables(job.film->engine.profiles(), job.film->grain, f);
   const size_t n = size_t(region.width) * region.height;
   if (options.keepPixels) job.pixels.assign(n * 4, 255);
   if (options.keepDyes) job.dyes.assign(n * 3, 0);
@@ -626,9 +629,140 @@ void Darkroom::beginPatches(const Json& recipe, int width, int height, int light
   job_ = {};
   job_.film = &filmOf(r);
   job_.frame = {r, options, width, height, lightWidth, lightHeight};
+  if (options.fast) job_.fast = fastTables(job_.film->engine.profiles(), job_.film->grain, job_.frame);
   prepareFineTransform(r, options.negative);
 }
-TileImage Darkroom::renderPatch(const TilePatch& patch) const { return renderTile(job_.film->engine.profiles(), job_.film->grain, fineTransform_, job_.frame, patch); }
+TileImage Darkroom::renderPatch(const TilePatch& patch) const {
+  if (job_.frame.options.fast) return renderFastTile(job_.fast, fineTransform_, job_.frame, patch);
+  return renderTile(job_.film->engine.profiles(), job_.film->grain, fineTransform_, job_.frame, patch);
+}
+
+// --- the fast path. Grains are not drawn. Each pixel gets the mean dye for its light and a random part with the variance
+// that its grains would have, both from the same model. What the drawn film does between pixels (reading light along
+// straight lines, dye clouds, the lens, averaging over the pixel) becomes one small blur for each.
+FastTables fastTables(const Profiles& p, const GrainModel& grain, const FrameJob& job) {
+  FastTables t;
+  const Preset& preset = p.presets.at(job.recipe.process);
+  const double pitch = gateMm(job.width, job.height)[0] * 1000 / job.width;
+  for (int c = 0; c < 3; ++c) {
+    const Curve& curve = preset.curves[c];
+    t.low[c] = float(curve.start()), t.scale[c] = float(FastTables::kSteps / (curve.end() - curve.start()));
+    const double sigma = std::hypot(p.lensSigmaUm, grain.cloudSigma(c, job.recipe.process)) / pitch, lens = p.lensSigmaUm / pitch;
+    // How much of something at a distance reaches a pixel: a bell curve averaged over one or more boxes a pixel wide.
+    auto shape = [](double at, double spread, int boxes) {
+      constexpr int kParts = 32;
+      spread = std::max(spread, 0.02);
+      double sum = 0;
+      const int more = boxes > 1 ? kParts : 1, most = boxes > 2 ? kParts : 1;
+      for (int i = 0; i < more; ++i)
+        for (int j = 0; j < most; ++j) {
+          const double x = at + (boxes > 1 ? (i + 0.5) / kParts - 0.5 : 0) + (boxes > 2 ? (j + 0.5) / kParts - 0.5 : 0), k = 1 / (spread * std::sqrt(2.0));
+          sum += 0.5 * (std::erf((x + 0.5) * k) - std::erf((x - 0.5) * k));
+        }
+      return sum / (more * most);
+    };
+    // The picture also passes straight lines between samples of light, two boxes more where each pixel has a sample.
+    double all = 0;
+    for (int k = 0; k <= FastTables::kReach; ++k) {
+      t.blur[c][k] = float(shape(k, lens, job.width == job.lightWidth ? 3 : 1));
+      all += (k ? 2 : 1) * t.blur[c][k];
+    }
+    for (float& w : t.blur[c]) w /= float(all);
+    // Grains vary from pixel to pixel with this likeness at each distance. The weights that turn independent values into
+    // such ones have the square root of its spectrum.
+    double alike[2 * FastTables::kReach + 1], kept = 0;
+    for (int k = 0; k <= 2 * FastTables::kReach; ++k) alike[k] = shape(k, sigma * std::sqrt(2.0), 2);
+    constexpr int kWaves = 256;
+    double weight[FastTables::kReach + 1]{};
+    for (int w = 0; w < kWaves; ++w) {
+      const double wave = 3.14159265358979 * (w + 0.5) / kWaves;
+      double s = alike[0];
+      for (int k = 1; k <= 2 * FastTables::kReach; ++k) s += 2 * alike[k] * std::cos(k * wave);
+      for (int k = 0; k <= FastTables::kReach; ++k) weight[k] += std::sqrt(std::max(0.0, s)) * std::cos(k * wave) / kWaves;
+    }
+    for (int k = 0; k <= FastTables::kReach; ++k) kept += (k ? 2 : 1) * weight[k] * weight[k];
+    const double power = std::sqrt(alike[0] / kept);  // makes up for what lies further away
+    for (int k = 0; k <= FastTables::kReach; ++k) t.soften[c][k] = float(weight[k] * power);
+    constexpr int kEvery = 32;
+    t.dye[c].resize(FastTables::kSteps + 2), t.spread[c].resize(FastTables::kSteps + 2);
+    double a = 0;
+    for (int i = 0; i <= FastTables::kSteps; ++i) {
+      const double at = curve.start() + (curve.end() - curve.start()) * i / FastTables::kSteps;
+      t.dye[c][i] = float(preset.fogDye[c] + curve(at));
+      if (i % kEvery) continue;
+      const double b = std::sqrt(grain.variance(c, at, job.recipe.process)) / pitch;
+      for (int k = 0; i && k < kEvery; ++k) t.spread[c][i - kEvery + k] = float(a + (b - a) * k / kEvery);
+      t.spread[c][i] = float(a = b);
+    }
+    t.dye[c].back() = t.dye[c][FastTables::kSteps], t.spread[c].back() = t.spread[c][FastTables::kSteps];
+  }
+  return t;
+}
+TileImage renderFastTile(const FastTables& tables, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch) {
+  const int w = patch.tile.width, h = patch.tile.height;
+  constexpr int kEdge = FastTables::kReach;
+  const int W = w + 2 * kEdge, H = h + 2 * kEdge;
+  const double pitch = gateMm(job.width, job.height)[0] * 1000 / job.width;
+  LightPlane light;
+  light.width = patch.light.width, light.height = patch.light.height, light.left = patch.light.x, light.top = patch.light.y;
+  light.pitch = gateMm(job.lightWidth, job.lightHeight)[0] * 1000 / job.lightWidth;
+  const size_t samples = size_t(light.width) * light.height;
+  std::array<std::vector<float>, 3> dye;
+  std::vector<float> mean(size_t(W) * H), spread(size_t(W) * H), noise(size_t(W) * H), across(size_t(W) * H);
+  for (int c = 0; c < 3; ++c) {
+    light.logH.assign(patch.logH.begin() + c * samples, patch.logH.begin() + (c + 1) * samples);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        const int px = patch.tile.x + x - kEdge, py = patch.tile.y + y - kEdge;
+        const float at = light.at(float((px + 0.5) * pitch), float((py + 0.5) * pitch));
+        const float t = std::clamp((at - tables.low[c]) * tables.scale[c], 0.f, float(FastTables::kSteps));
+        const int k = int(t);
+        const size_t i = size_t(y) * W + x;
+        mean[i] = tables.dye[c][k] + (t - k) * (tables.dye[c][k + 1] - tables.dye[c][k]);
+        spread[i] = tables.spread[c][k];
+        noise[i] = job.options.grain ? noiseAt(job.recipe.seed, c, px, py) : 0;
+      }
+    auto filter = [&](std::vector<float>& v, const FastTables::Weights& weight) {  // across, then down; outer pixels are only read
+      auto pass = [&](const std::vector<float>& from, std::vector<float>& to, int step, int top) {
+        for (int y = top; y < H - top; ++y) {
+          const float* p = &from[size_t(y) * W];
+          float* q = &to[size_t(y) * W];
+          for (int x = kEdge; x < W - kEdge; ++x) q[x] = weight[0] * p[x];
+          for (int k = 1; k <= kEdge; ++k)
+            for (int x = kEdge; x < W - kEdge; ++x) q[x] += weight[k] * (p[x - k * step] + p[x + k * step]);
+        }
+      };
+      pass(v, across, 1, 0);
+      pass(across, v, W, kEdge);
+    };
+    filter(mean, tables.blur[c]);
+    filter(noise, tables.soften[c]);
+    dye[c].resize(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t i = size_t(y + kEdge) * W + x + kEdge;
+        dye[c][size_t(y) * w + x] = std::max(0.f, mean[i] + spread[i] * noise[i]);
+      }
+  }
+  TileImage out;
+  out.pixels.assign(size_t(w) * h * 4, 255);
+  if (job.options.sixteen) out.deep.resize(size_t(w) * h * 3);
+  if (job.options.keepDyes) out.dyes.resize(size_t(w) * h * 3);
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      const size_t i = size_t(y) * w + x;
+      const float a[3] = {dye[0][i], dye[1][i], dye[2][i]};
+      float rgb[3];
+      transform.apply(a, rgb);
+      for (int c = 0; c < 3; ++c) {
+        const float v = std::clamp(rgb[c], 0.f, 1.f);
+        out.pixels[4 * i + c] = uint8_t(std::min(255.f, 255 * v + float(ditherAt(patch.tile.x + x, patch.tile.y + y, c) >> 16) * kDitherUnit + 1e-6f));
+        if (!out.deep.empty()) out.deep[3 * i + c] = uint16_t(std::lround(65535 * v));
+        if (!out.dyes.empty()) out.dyes[3 * i + c] = a[c];
+      }
+    }
+  return out;
+}
 
 TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTransform& transform, const FrameJob& job, const TilePatch& patch) {
   static const Decode decode;

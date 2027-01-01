@@ -70,11 +70,11 @@ async function grain(e: Engine, id: number, m: Request & { type: "closeUp" | "fu
   const [x, y, w, h] = m.type === "closeUp" ? m.region : [0, 0, 0, 0]; // zeros mean the whole frame
   const longEdge = m.type === "closeUp" ? (m.longEdge ?? 0) : 0; // zero means the size of the photograph
   const negative = m.type === "closeUp" && !!m.negative;
-  const recipe = JSON.stringify(m.recipe);
-  const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES, negative ? 1 : 0));
+  const fast = m.type !== "closeUp" && m.quick, recipe = JSON.stringify(m.recipe);
+  const job = withString(e, recipe, (p) => e._dk_job_begin(p, longEdge, x, y, w, h, SAMPLES, negative ? 1 : 0, fast ? 1 : 0));
   if (!job.ok) return { ok: false, error: job.error };
   try {
-    const deep = m.type !== "closeUp" && m.format === "tiff", look = { samples: SAMPLES, deep, negative }, cancelled = () => id < cancelBefore;
+    const deep = m.type !== "closeUp" && m.format === "tiff", look = { samples: SAMPLES, deep, negative, fast }, cancelled = () => id < cancelBefore;
     if (m.type === "estimate") {
       const milliseconds = await crew.estimate(e, recipe, look, job, cancelled), pixels = job.width * job.height;
       if (milliseconds === undefined) return { ok: false, cancelled: true };

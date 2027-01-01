@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { defineConfig } from "vite";
 
 const sha256 = (...data: (Buffer | string)[]) => data.reduce((h, d) => h.update(d), createHash("sha256")).digest("hex");
@@ -24,7 +24,7 @@ export default defineConfig({
     {
       name: "offline",
       apply: "build",
-      configResolved: (config) => void (out = join(config.root, config.build.outDir)),
+      configResolved: (config) => void (out = resolve(config.root, config.build.outDir)),
       closeBundle() {
         const files = readdirSync(out, { recursive: true, withFileTypes: true })
           .filter((f) => f.isFile() && f.name !== "sw.js")

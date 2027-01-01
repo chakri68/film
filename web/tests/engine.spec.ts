@@ -561,6 +561,44 @@ test("close-up follows the settings and repeats exactly", async ({ page }) => {
   await expect(page.getByRole("img", { name: "Current print" })).toBeVisible();
 });
 
+test("a quick full-size print matches native, says what it is, and is never the default", async ({ page }) => {
+  await open(page, campfire);
+  const recipe = freshRecipe(), dir = mkdtempSync(join(tmpdir(), "darkroom-")), region = [1900, 1300, 128, 128];
+  writeFileSync(join(dir, "r.json"), JSON.stringify(recipe));
+  run("reference", profiles, campfire, join(dir, "r.json"), "16", join(dir, "p.ppm"), ...region.map(String), "fast");
+  const file = readFileSync(join(dir, "p.ppm")), pixels = file.subarray(file.length - 128 * 128 * 3).toString("base64");
+  const seen = await page.evaluate(
+    async ({ recipe, region, pixels }) => {
+      const r = await (window as any).darkroomCall({ type: "fullSize", recipe, format: "png", quick: true, note: "test" });
+      const print = await createImageBitmap(r.file, region[0], region[1], region[2], region[3]), g = new OffscreenCanvas(128, 128).getContext("2d")!;
+      g.drawImage(print, 0, 0);
+      const have = g.getImageData(0, 0, 128, 128).data, want = Uint8Array.from(atob(pixels), (c) => c.charCodeAt(0));
+      let over = 0;
+      for (let i = 0, j = 0; i < have.length; i += 4) for (let c = 0; c < 3; c++, j++) over += Number(Math.abs(have[i + c] - want[j]) > 1);
+      return over / want.length;
+    },
+    { recipe, region, pixels },
+  );
+  expect(seen).toBeLessThan(0.0001);
+  const before = await savedRecipe(page);
+  await page.click("#save-full");
+  await expect(page.locator("#making-note")).toContainText("Draws every grain");
+  await page.locator("#saving").getByText("Quick", { exact: true }).click();
+  await expect(page.locator("#making-note")).toContainText("Approximate");
+  await expect(page.locator("#estimate")).toContainText("Takes about", { timeout: 60_000 });
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.click("#save-now")]);
+  expect(download.suggestedFilename()).toMatch(/-print-full-quick\.jpg$/);
+  const saved = readFileSync(await download.path());
+  expect(saved.includes("Quick print with approximate grain.")).toBe(true);
+  await page.click("#save-full"); // back to accurate every time
+  await expect(page.locator("#making-note")).toContainText("Draws every grain");
+  await page.click("#save-not");
+  await slide(page, "exposure", 3);
+  await page.setInputFiles("#recipe", asFile("quick.jpg", saved));
+  await expect(page.locator('output[for="exposure"]')).toHaveText("0 EV");
+  expect((await savedRecipe(page)).resolved).toEqual(before.resolved);
+});
+
 test("a full-size print can be cancelled quickly and leaves everything usable", async ({ page }) => {
   await open(page, campfire);
   const before = await savedRecipe(page);
@@ -1094,6 +1132,21 @@ test("timing: edits", async ({ page }, info) => {
   const print = p95(await measure("print", true)), exposure = p95(await measure("exposure", true)), settled = p95(await measure("exposure", false)), sharp = p95(await measure("exposure", false, 1540));
   console.log(`[${info.project.name}] p95 of 100: print ${print.toFixed(0)} ms, exposure ${exposure.toFixed(0)} ms, settled ${settled.toFixed(0)} ms, sharp ${sharp.toFixed(0)} ms`);
   expect(Math.max(settled, sharp)).toBeLessThan(500);
+});
+
+test("timing: quick full-size print", async ({ page }, info) => {
+  await open(page, campfire);
+  const r = await page.evaluate(async (recipe) => {
+    const times: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const began = performance.now(), r = await (window as any).darkroomCall({ type: "fullSize", recipe, format: "jpeg", quick: true, note: "test" });
+      if (!r.ok) throw new Error(r.error);
+      times.push(performance.now() - began);
+    }
+    return times;
+  }, freshRecipe());
+  console.log(`[${info.project.name}] quick 12 MP prints: ${r.map((t) => (t / 1000).toFixed(1)).join(", ")} s`);
+  expect(Math.max(...r)).toBeLessThan(30_000);
 });
 
 test("timing: three full-size prints in a row", async ({ page }, info) => {

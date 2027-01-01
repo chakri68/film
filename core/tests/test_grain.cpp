@@ -440,5 +440,72 @@ int main(int argc, char** argv) {
     CHECK(std::abs(with.light - without.light) < 0.02);
   }
   lap("tone");
+  // --- the fast path: on even greys it has the brightness, strength and softness of drawn grains, at every print size
+  {
+    // Under tungsten light this grey is strongly coloured, the hardest case: it is up to 1 level off. Neutral greys are within 0.4.
+    Darkroom plain = d;
+    std::vector<uint8_t> flat(64 * 48 * 4, 118);
+    for (size_t i = 3; i < flat.size(); i += 4) flat[i] = 255;
+    plain.openPicture(flat.data(), 64, 48);
+    struct Stats { double mean[3]{}, sd[3]{}, next[3]{}, second[3]{}; };
+    auto stats = [&](Darkroom& own, const Json& j, int longEdge, bool fast) {
+      const int kSide = longEdge < 3000 ? 120 : longEdge < 6000 ? 240 : 400;  // enough separate grains at every size
+      ReferenceOptions o;
+      o.fast = fast;
+      own.beginReference(j, longEdge, {longEdge / 2, longEdge / 3, kSide, kSide}, o);
+      for (int i = 0; i < own.referenceTiles(); ++i) own.renderReferenceTile(i);
+      const auto& px = own.referencePixels();
+      Stats s;
+      for (int c = 0; c < 3; ++c) {
+        auto at = [&](int x, int y) { return double(px[4 * (size_t(y) * kSide + x) + c]) - s.mean[c]; };
+        double sum = 0, square = 0, one = 0, two = 0;
+        for (int y = 0; y < kSide; ++y)
+          for (int x = 0; x < kSide; ++x) sum += at(x, y);
+        s.mean[c] = sum / (kSide * kSide);
+        for (int y = 0; y < kSide; ++y)
+          for (int x = 0; x + 2 < kSide; ++x) square += at(x, y) * at(x, y), one += at(x, y) * at(x + 1, y), two += at(x, y) * at(x + 2, y);
+        s.sd[c] = std::sqrt(square / (kSide * (kSide - 2))), s.next[c] = one / square, s.second[c] = two / square;
+      }
+      return s;
+    };
+    const int sizes[] = {2000, 4000, 8000, 12000};
+    const char* processes[] = {"pull-one", "normal", "push-one"};
+    const double stops[] = {-4, -2, 0, 2};
+    std::vector<std::array<Stats, 2>> all(48);
+    parallel(48, [&](int i) {
+      Json j = recipe();
+      j["process"] = processes[i / 4 % 3], j["exposureEV"] = stops[i % 4];
+      Darkroom own = plain;
+      for (int fast = 0; fast < 2; ++fast) all[i][fast] = stats(own, j, sizes[i / 12], fast);
+    });
+    double mean = 0, sd = 0, next = 0, second = 0;
+    for (int i = 0; i < 48; ++i)
+      for (int c = 0; c < 3; ++c) {
+        const Stats &drawn = all[i][0], &fast = all[i][1];
+        mean = std::max(mean, std::abs(fast.mean[c] - drawn.mean[c]));
+        if (drawn.sd[c] > 1) sd = std::max(sd, std::abs(fast.sd[c] / drawn.sd[c] - 1));
+        if (drawn.sd[c] > 1) next = std::max(next, std::abs(fast.next[c] - drawn.next[c])), second = std::max(second, std::abs(fast.second[c] - drawn.second[c]));
+      }
+    std::printf("fast against drawn, worst of 48 greys: mean %.2f levels, strength %.1f%%, likeness of neighbours %.3f and %.3f\n", mean, 100 * sd, next, second);
+    CHECK(mean < 1.2 && sd < 0.09 && next < 0.05 && second < 0.05);
+    // The same pixels whatever the tiles, and from a helper without the photograph.
+    ReferenceOptions o;
+    o.fast = true;
+    d.beginReference(recipe(), 0, {1000, 0, 600, 190}, o);
+    for (int i = 0; i < d.referenceTiles(); ++i) d.renderReferenceTile(i);
+    const std::vector<uint8_t> whole = d.referencePixels();
+    const Json job = d.beginReference(recipe(), 0, {1230, 60, 90, 90}, o);
+    d.renderReferenceTile(0);
+    bool same = true;
+    for (int y = 0; y < 90; ++y) same &= std::equal(&d.referencePixels()[size_t(y) * 90 * 4], &d.referencePixels()[size_t(y) * 90 * 4] + 360, &whole[(size_t(y + 60) * 600 + 230) * 4]);
+    Darkroom helper(readProfileDir(argv[1]));
+    helper.beginPatches(recipe(), job["width"], job["height"], job["light"][0], job["light"][1], o);
+    CHECK(same && helper.renderPatch(d.referencePatch(0)).pixels == d.referencePixels());
+    o.negative = true;
+    bool refused = false;
+    try { d.beginReference(recipe(), 0, {0, 0, 64, 64}, o); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
+  }
+  lap("fast path");
   return report();
 }

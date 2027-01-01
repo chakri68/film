@@ -21,10 +21,15 @@ export const FORMAT_NOTES = {
   tiff: "16-bit, for more editing. Large.",
   png: "8-bit, nothing lost to compression.",
 };
+export const MAKING = [["accurate", "Accurate"], ["quick", "Quick"]] as const;
+export const MAKING_NOTES = {
+  accurate: "Draws every grain, as in close-ups.",
+  quick: "Approximate. Adds grain of the same strength and softness without drawing each one, so its pattern differs from close-ups.",
+};
 // What a saved picture says about itself. Plain ASCII, as the file formats require.
-export function fileNote(r: Recipe, whole: boolean) {
+export function fileNote(r: Recipe, whole: boolean, quick: boolean) {
   const json = JSON.stringify(r).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  return `Simulated film print, Darkroom ${ENGINE}, shown as ${named(DISPLAY, r.render.display).toLowerCase()}, sRGB.${whole ? `\n${RECIPE_MARK}${json.length}:${json}` : ""}`;
+  return `Simulated film print, Darkroom ${ENGINE}, shown as ${named(DISPLAY, r.render.display).toLowerCase()}, sRGB.${quick ? " Quick print with approximate grain." : ""}${whole ? `\n${RECIPE_MARK}${json.length}:${json}` : ""}`;
 }
 const named = (options: readonly (readonly [string, string])[], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 

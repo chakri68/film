@@ -80,5 +80,7 @@ void depositGrains(const GrainModel& m, const std::string& process, double cloud
 // Grain seen in pixels far larger than a grain, where only the sum over many matters. Values average 0
 // with a variance near 1 before softening, three layers per pixel, and depend only on the seed and size, so
 // the pattern stays put while settings change. `sigmaUm` softens each layer as clouds and lens do.
+// The same idea at any place of a full-size print, so that tiles fit together: one value, average 0 and variance 1.
+float noiseAt(uint32_t seed, int layer, int x, int y);
 std::vector<float> coarseGrain(uint32_t seed, int width, int height, double pitch, const std::array<double, 3>& sigmaUm);
 }  // namespace darkroom

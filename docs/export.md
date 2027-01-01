@@ -20,4 +20,6 @@ Checks: Pillow reads the same picture from all three, the TIFF agrees with the P
 
 Also fixed: opening a recipe within 0.2 s of moving a slider could bring the slider's old settings back.
 
-Limits: no quick full-size option without single grains; **Save small** is the quick one. Browsers name a second copy themselves instead of asking before overwriting. An out-of-memory failure has not been tested.
+Since 2 January 2027 there is also a [quick full-size print](quick-prints.md).
+
+Limits: Browsers name a second copy themselves instead of asking before overwriting. An out-of-memory failure has not been tested.

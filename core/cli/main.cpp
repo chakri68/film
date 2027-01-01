@@ -95,6 +95,7 @@ int main(int argc, char** argv) try {
     Region region;
     if (argc > 10) region = {std::stoi(argv[7]), std::stoi(argv[8]), std::stoi(argv[9]), std::stoi(argv[10])};
     options.negative = argc > 11 && std::string(argv[11]) == "negative";
+    options.fast = argc > 11 && std::string(argv[11]) == "fast";
     const auto start = std::chrono::steady_clock::now();
     Json r = d.beginReference(Json::parse(rin), 0, region, options);
     std::atomic<int> next{0};
