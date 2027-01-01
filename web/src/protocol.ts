@@ -20,6 +20,8 @@ export interface Picture {
 }
 export interface Manifest {
   approximate?: boolean;
+  wideColour?: boolean;
+  extraHighlightStops?: number; // recorded brightness beyond the plain picture
   camera?: { make: string; model: string; iso: number };
   sizes: { oriented: [number, number] };
   clipping: { fraction: number[] };

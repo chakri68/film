@@ -41,11 +41,25 @@ std::array<double, 2> gateMm(int w, int h) {
   const double gw = w >= h ? 36 : 24, gh = w >= h ? 24 : 36, s = std::min(gw / w, gh / h);
   return {w * s, h * s};
 }
-Scene sceneFromSrgb(const uint8_t* rgba, int width, int height) {
+float GainMap::at(float x, float y) const {
+  const float fx = std::clamp(x * width - 0.5f, 0.f, float(width - 1)), fy = std::clamp(y * height - 0.5f, 0.f, float(height - 1));
+  const int x0 = int(fx), y0 = int(fy), x1 = std::min(x0 + 1, width - 1), y1 = std::min(y0 + 1, height - 1);
+  const float u = fx - x0, w = fy - y0, *a = &stops[size_t(y0) * width], *b = &stops[size_t(y1) * width];
+  return (1 - w) * ((1 - u) * a[x0] + u * a[x1]) + w * ((1 - u) * b[x0] + u * b[x1]);
+}
+void GainMap::balance() {
+  if (stops.empty()) return;
+  std::vector<float> sorted = stops;
+  std::nth_element(sorted.begin(), sorted.begin() + ptrdiff_t(sorted.size() / 2), sorted.end());
+  const float typical = sorted[sorted.size() / 2];
+  for (float& s : stops) s -= typical;
+}
+Scene sceneFromPicture(const uint8_t* rgba, int width, int height, Primaries primaries, GainMap gain) {
   if (!rgba || width < 16 || height < 16) throw std::runtime_error("The picture is too small.");
   Scene s;
   s.width = width, s.height = height, s.finished = true;
-  s.toXyz = {{{0.4124564, 0.3575761, 0.1804375}, {0.2126729, 0.7151522, 0.0721750}, {0.0193339, 0.1191920, 0.9503041}}};
+  if (primaries == Primaries::DisplayP3) s.toXyz = {{{0.4865709, 0.2656677, 0.1982173}, {0.2289746, 0.6917385, 0.0792869}, {0, 0.0451134, 1.0439444}}};
+  else s.toXyz = {{{0.4124564, 0.3575761, 0.1804375}, {0.2126729, 0.7151522, 0.0721750}, {0.0193339, 0.1191920, 0.9503041}}};
   float table[256];
   for (int i = 0; i < 256; ++i) {
     double v = i / 255.0;
@@ -59,6 +73,15 @@ Scene sceneFromSrgb(const uint8_t* rgba, int width, int height) {
       s.rgb[3 * i + c] = table[v];
       if (v >= 254) s.clip[i] |= uint8_t(1 << c);
     }
+  if (!gain.stops.empty()) {
+    gain.balance();
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x) {
+        const float g = std::exp2(gain.at((x + 0.5f) / width, (y + 0.5f) / height));
+        for (float *p = &s.rgb[3 * (size_t(y) * width + x)], *end = p + 3; p < end; ++p) *p = std::max(0.f, (*p + gain.offsetPlain) * g - gain.offsetHdr);
+      }
+    s.gain = std::move(gain);
+  }
   return s;
 }
 double Scene::umPerPixel() const { return gateMm(width, height)[0] * 1000 / width; }
@@ -171,6 +194,12 @@ constexpr int kCell = 32;
 constexpr float kFlatFrom = 0.7f, kFlatTo = 0.9f;
 constexpr float kFadeFrom = 0.871f, kFadeTo = 0.956f;  // 240 and 250 of 255, as light
 constexpr float kLeastShare = 0.25f;  // the smallest share a channel can have below
+// The plain picture's values under a gain map, which tell how flattened or clipped a pixel is.
+struct Plain {
+  const Scene& s;
+  float gain(int x, int y) const { return s.gain.stops.empty() ? 1.f : std::exp2(s.gain.at((x + 0.5f) / s.width, (y + 0.5f) / s.height)); }
+  float value(float v, float gain) const { return gain == 1 ? v : (v + s.gain.offsetHdr) / gain - s.gain.offsetPlain; }
+};
 // Local light colour (balanced channel / mean of channels) from mid and bright pixels with honest colour.
 // Brighter pixels count for more: they are likelier to belong to the thing that clipped.
 struct ColourField {
@@ -191,13 +220,14 @@ ColourField colourField(const Scene& s) {
   f.w = (s.width + kCell - 1) / kCell, f.h = (s.height + kCell - 1) / kCell;
   std::vector<std::array<double, 3>> sum(size_t(f.w) * f.h);
   std::vector<double> weight(sum.size());
+  const Plain plain{s};
   for (int y = 0; y < s.height; ++y)
     for (int x = 0; x < s.width; ++x) {
       size_t i = size_t(y) * s.width + x;
       if (s.clip[i]) continue;
       double u[3], mean = 0;
       for (int c = 0; c < 3; ++c) mean += u[c] = s.rgb[3 * i + c] / s.neutral[c] / 3, u[c] *= 3;
-      const float top = std::max({s.rgb[3 * i], s.rgb[3 * i + 1], s.rgb[3 * i + 2]});
+      const float top = plain.value(std::max({s.rgb[3 * i], s.rgb[3 * i + 1], s.rgb[3 * i + 2]}), plain.gain(x, y));
       const double trust = std::clamp((kFlatTo - top) / (kFlatTo - kFlatFrom), 0.f, 1.f) * mean * mean;
       if (mean < 0.1 || trust <= 0) continue;
       size_t cell = size_t(y / kCell) * f.w + x / kCell;
@@ -261,32 +291,52 @@ std::vector<Extension> extendHighlights(const Scene& s, double capEV) {
         relax(i, x, y, 1, 0, 1), relax(i, x, y, 0, 1, 1), relax(i, x, y, 1, 1, 1.4142f), relax(i, x, y, -1, 1, 1.4142f);
 
   const ColourField field = colourField(s);
-  const float um = float(s.umPerPixel()), limit = float(std::exp2(capEV));
+  const float um = float(s.umPerPixel());
+  const Plain plain{s};
   for (int y = 0; y < H; ++y)
     for (int x = 0; x < W; ++x) {
       const size_t i = size_t(y) * W + x;
       // How far each channel is lost: all or nothing in a RAW file. A finished picture's compression
       // scatters clipped areas over the top few values, so there it fades in, or the noise would show.
+      const float gain = plain.gain(x, y), limit = std::max(1.f, float(std::exp2(capEV)) / std::max(1.f, gain));  // recorded extra light counts towards the cap
       float lost[3], any = 0;
       for (int c = 0; c < 3; ++c) {
         lost[c] = s.clip[i] >> c & 1;
-        if (s.finished) lost[c] = std::max(lost[c], std::clamp((s.rgb[3 * i + c] - kFadeFrom) / (kFadeTo - kFadeFrom), 0.f, 1.f));
+        if (s.finished) lost[c] = std::max(lost[c], std::clamp((plain.value(s.rgb[3 * i + c], gain) - kFadeFrom) / (kFadeTo - kFadeFrom), 0.f, 1.f));
         any = std::max(any, lost[c]);
       }
       if (any <= 0) continue;
-      const auto q = field.at(x, y);
-      float u[3], seen = 0, share = 0, level = 0, most = 1e30f;
+      auto q = field.at(x, y);
+      float u[3], seen = 0, share = 0;
       for (int c = 0; c < 3; ++c) {
         u[c] = float(s.rgb[3 * i + c] / s.neutral[c]);
         // A surviving channel counts by its share of the light. Weak ones are mostly stray light near a lamp.
         seen += (1 - lost[c]) * u[c], share += (1 - lost[c]) * q[c];
-        // With none left: the least light of this colour that would clip every channel. A strong colour can
-        // need more than the cap allows. Then keep the colour and give up light, or the lamp loses its colour.
-        level = std::max(level, u[c] / q[c]), most = std::min(most, u[c] * limit / q[c]);
+      }
+      // With none left: the least light of this colour that would clip every channel. A strong colour can need
+      // more than the cap allows, so it is mixed with just enough white to fit. Holding each channel within its
+      // own limits instead would shift the hue, and turn flames pink.
+      const float known = std::min(1.f, share / kLeastShare);
+      float level = 0, most = 0;
+      if (known < 1) {
+        auto fits = [&](float white) {
+          level = 0, most = 1e30f;
+          for (int c = 0; c < 3; ++c) {
+            const float v = q[c] + white * (1 - q[c]);
+            level = std::max(level, u[c] / v), most = std::min(most, u[c] * limit / v);
+          }
+          return level <= most;
+        };
+        if (!fits(0)) {
+          float lo = 0, hi = 1;
+          for (int k = 0; k < 10; ++k) (fits(0.5f * (lo + hi)) ? hi : lo) = 0.5f * (lo + hi);
+          fits(hi);
+          for (float& v : q) v += (1 - known) * hi * (1 - v);
+        }
       }
       // From there a rise that starts at zero on the edge: a quarter stop per doubling of depth beyond 20 um.
       level = std::min(most, level * std::exp2(std::min(float(capEV), 0.25f * std::log2(1 + std::min(d[i], 1e6f) * um / 20))));
-      if (share > 0) level += std::min(1.f, share / kLeastShare) * (seen / share - level);
+      if (share > 0) level += known * (seen / share - level);
       Extension e{uint32_t(i), {}};
       for (int c = 0; c < 3; ++c) {
         const float v = s.rgb[3 * i + c];

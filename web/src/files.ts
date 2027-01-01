@@ -15,8 +15,10 @@ const big = (...values: number[]) => {
   return b;
 };
 
-// A version 2 matrix profile for sRGB, made here so that no one else's file is needed.
-export function srgbProfile() {
+// Primaries adapted from D65 to D50 with the Bradford method, as the print itself is.
+const SRGB = [[0.4360747, 0.2225045, 0.0139322], [0.3850649, 0.7168786, 0.0971045], [0.1430804, 0.0606169, 0.7141733]];
+// A version 2 matrix profile, made here so that no one else's file is needed. All use the sRGB tone curve.
+export function profile(title = "sRGB", primaries = SRGB) {
   const xyz = (...v: number[]) => join([ascii("XYZ "), big(0, ...v.map((x) => Math.round(x * 65536)))]);
   const points = 1024, curve = new Uint8Array(12 + 2 * points), view = new DataView(curve.buffer);
   curve.set(ascii("curv")), view.setUint32(8, points);
@@ -24,13 +26,12 @@ export function srgbProfile() {
     const v = i / (points - 1);
     view.setUint16(12 + 2 * i, Math.round(65535 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)));
   }
-  const name = ascii("sRGB\0");
+  const name = ascii(`${title}\0`);
   const tags: [string, Uint8Array][] = [
     ["desc", join([ascii("desc"), big(0, name.length), name, new Uint8Array(78)])],
     ["cprt", ascii("text\0\0\0\0No copyright, use freely\0")],
     ["wtpt", xyz(0.9642, 1, 0.8249)],
-    // Primaries adapted from D65 to D50 with the Bradford method, as the print itself is.
-    ["rXYZ", xyz(0.4360747, 0.2225045, 0.0139322)], ["gXYZ", xyz(0.3850649, 0.7168786, 0.0971045)], ["bXYZ", xyz(0.1430804, 0.0606169, 0.7141733)],
+    ["rXYZ", xyz(...primaries[0])], ["gXYZ", xyz(...primaries[1])], ["bXYZ", xyz(...primaries[2])],
     ["rTRC", curve], ["gTRC", curve], ["bTRC", curve],
   ];
   const table: Uint8Array[] = [big(tags.length)], data: Uint8Array[] = [], placed = new Map<Uint8Array, number>();
@@ -54,7 +55,7 @@ export function srgbProfile() {
 
 // Baseline TIFF, not compressed. Everything but the picture comes first, so the recipe is quick to find.
 export function tiff({ width, height, bytes }: Sheet, note: string): Blob {
-  const text = ascii(`${note}\0`), software = ascii("Darkroom\0"), profile = srgbProfile();
+  const text = ascii(`${note}\0`), software = ascii("Darkroom\0"), icc = profile();
   const SHORT = 3, LONG = 4, count = 15, start = 8 + 2 + 12 * count + 4;
   const extra: Uint8Array[] = [];
   let at = start;
@@ -68,7 +69,7 @@ export function tiff({ width, height, bytes }: Sheet, note: string): Blob {
     [256, LONG, 1, width], [257, LONG, 1, height], [258, SHORT, 3, put(shorts(16, 16, 16))], [259, SHORT, 1, 1], [262, SHORT, 1, 2],
     [270, 2, text.length, put(text)], [273, LONG, 1, 0], [277, SHORT, 1, 3], [278, LONG, 1, height], [279, LONG, 1, bytes.length],
     [282, 5, 1, put(longs(300, 1))], [283, 5, 1, put(longs(300, 1))], [296, SHORT, 1, 2], [305, 2, software.length, put(software)],
-    [34675, 7, profile.length, put(profile)],
+    [34675, 7, icc.length, put(icc)],
   ];
   entries.find(([tag]) => tag === 273)![3] = at;
   const head = new Uint8Array(start), view = new DataView(head.buffer);
@@ -108,7 +109,7 @@ async function jpeg(blob: Blob, note: string) {
     if (file[p + 1] === 0xe0) after = p + 2 + view.getUint16(p + 2); // JFIF has to stay first
     tagged ||= file[p + 1] === 0xe2 && String.fromCharCode(...file.subarray(p + 4, p + 15)) === "ICC_PROFILE";
   }
-  const added = join([...(tagged ? [] : [segment(0xe2, join([ascii("ICC_PROFILE\0"), new Uint8Array([1, 1]), srgbProfile()]))]), segment(0xfe, ascii(note))]);
+  const added = join([...(tagged ? [] : [segment(0xe2, join([ascii("ICC_PROFILE\0"), new Uint8Array([1, 1]), profile()]))]), segment(0xfe, ascii(note))]);
   return new Blob([blob.slice(0, after), added, blob.slice(after)], { type: blob.type });
 }
 export async function finished(sheet: Sheet, format: FileFormat, note: string): Promise<Blob> {

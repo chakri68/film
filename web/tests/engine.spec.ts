@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { profile } from "../src/files";
 import { freshRecipe, type Recipe } from "../src/recipe";
 
 const root = join(import.meta.dirname, "../..");
@@ -183,6 +184,70 @@ test("finished pictures are marked approximate", async ({ page }) => {
   await expect(page.locator("#photo-info")).toContainText("not a RAW file");
   await expect(status(page)).toHaveText("Print ready.");
   expect((await savedRecipe(page)).source.balance).toBe("as-shot");
+});
+
+// A JPEG as phones write it: plain picture, wide colour profile, and a second picture that says how much brighter each place was.
+async function phonePicture(page: Page, { orientation = 1, profileFor = "p3", damage = false } = {}) {
+  const [plain, gain] = (
+    await page.evaluate(() =>
+      [[240, 160], [60, 40]].map(([w, h], i) => {
+        const c = document.createElement("canvas");
+        (c.width = w), (c.height = h);
+        const g = c.getContext("2d")!;
+        (g.fillStyle = i ? "rgb(102,102,102)" : "rgb(200,60,50)"), g.fillRect(0, 0, w, h);
+        if (i) (g.fillStyle = "#fff"), g.fillRect(0, 0, w / 3, h / 3); // the top left corner was brighter
+        return c.toDataURL("image/jpeg", 1).split(",")[1];
+      }),
+    )
+  ).map((b) => Buffer.from(b, "base64"));
+  const segment = (kind: number, ...body: (string | Uint8Array)[]) => {
+    const data = Buffer.concat(body.map((b) => (typeof b === "string" ? Buffer.from(b, "latin1") : b))), head = Buffer.from([0xff, kind, 0, 0]);
+    head.writeUInt16BE(data.length + 2, 2);
+    return Buffer.concat([head, data]);
+  };
+  const ascii = (s: string) => new Uint8Array(Buffer.from(s, "latin1"));
+  const words = (...v: number[]) => v.reduce((b, x, i) => (b.writeUInt32LE(x, 4 * i), b), Buffer.alloc(4 * v.length));
+  const start = (j: Buffer) => 4 + j.readUInt16BE(4); // after JFIF
+  const xmp = segment(0xe1, "http://ns.adobe.com/xap/1.0/\0", ascii('<x:xmpmeta><rdf:Description hdrgm:Version="1.0" hdrgm:GainMapMin="0" hdrgm:GainMapMax="2" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0"/></x:xmpmeta>'));
+  const second = Buffer.concat([gain.subarray(0, 2), xmp, gain.subarray(2)]);
+  const exif = segment(0xe1, "Exif\0\0II*\0", words(8), Buffer.from([1, 0, 0x12, 1, 3, 0]), words(1, orientation, 0));
+  const p3 = [[0.5151, 0.2412, -0.0011], [0.292, 0.6922, 0.0419], [0.1571, 0.0666, 0.7841]];
+  const icc = segment(0xe2, "ICC_PROFILE\0\x01\x01", profileFor === "p3" ? profile("Display P3", p3) : profile());
+  const rest = plain.subarray(start(plain)), jfif = plain.subarray(0, start(plain));
+  const mpf = (offset: number) => segment(0xe2, "MPF\0II*\0", words(8), Buffer.from([1, 0, 2, 0xb0, 7, 0]), words(32, 26, 0), words(0x30000, 0, 0, 0, 0, second.length, damage ? offset + 300 : offset, 0));
+  const before = Buffer.concat([jfif, exif, icc]), length = before.length + mpf(0).length + rest.length;
+  return Buffer.concat([before, mpf(length - before.length - 8), rest, second]);
+}
+test("phone pictures keep their HDR highlights and wide colours", async ({ page }) => {
+  const print = async (name: string, options: object) => {
+    await page.setInputFiles("#photo", asFile(name, await phonePicture(page, options)));
+    await expect(page.locator("#photo-info")).toContainText(name);
+    await expect(status(page)).toHaveText("Print ready.");
+    return page.getByLabel("Current print").evaluate((c: HTMLCanvasElement) => {
+      const mean = (x: number, y: number) => {
+        const d = c.getContext("2d")!.getImageData(x * c.width - 8, y * c.height - 8, 16, 16).data;
+        return [0, 1, 2].map((k) => d.reduce((sum, v, i) => sum + (i % 4 === k ? v / 256 : 0), 0));
+      };
+      return { shape: c.width > c.height, topLeft: mean(0.15, 0.15), topRight: mean(0.85, 0.15), bottomLeft: mean(0.15, 0.85), bottomRight: mean(0.85, 0.85) };
+    });
+  };
+  const upright = await print("upright.jpg", {});
+  await expect(page.locator("#photo-info")).toContainText("up to 1.2 stops brighter");
+  expect(upright.shape).toBe(true);
+  expect(upright.topLeft[1]).toBeGreaterThan(upright.topRight[1] + 20);
+  expect(Math.abs(upright.topRight[1] - upright.bottomRight[1])).toBeLessThan(4);
+  // Held on its side: a quarter turn clockwise takes the bright corner to the top right.
+  const turned = await print("turned.jpg", { orientation: 6 });
+  expect(turned.shape).toBe(false);
+  expect(turned.topRight[1]).toBeGreaterThan(turned.topLeft[1] + 20);
+  expect(turned.topRight[1]).toBeGreaterThan(turned.bottomRight[1] + 20);
+  // The same numbers in a narrower profile are a duller red.
+  const narrow = await print("narrow.jpg", { profileFor: "srgb" });
+  expect(upright.bottomRight[0] - upright.bottomRight[1]).toBeGreaterThan(narrow.bottomRight[0] - narrow.bottomRight[1] + 4);
+  // A broken second picture costs only the extra highlights.
+  const broken = await print("broken.jpg", { damage: true });
+  await expect(page.locator("#photo-info")).not.toContainText("HDR");
+  expect(Math.abs(broken.topLeft[1] - broken.topRight[1])).toBeLessThan(4);
 });
 
 test("prints with the network off", async ({ page, context }) => {

@@ -8,7 +8,7 @@ export interface Engine {
   _dk_load_profiles(p: number): number;
   _dk_wedge(p: number): number;
   _dk_open(p: number, n: number): number;
-  _dk_open_picture(p: number, w: number, h: number): number;
+  _dk_open_picture(p: number, w: number, h: number, wide: number, gain: number, gainW: number, gainH: number, offsetPlain: number, offsetHdr: number): number;
   _dk_render(recipe: number, longEdge: number, draft: number): number;
   _dk_inspect(recipe: number, longEdge: number, x: number, y: number): number;
   _dk_pixels(): number;

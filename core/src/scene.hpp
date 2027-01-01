@@ -11,6 +11,15 @@ Vec multiply(const Mat& a, const Vec& v);
 Mat inverse(const Mat& m);  // throws std::runtime_error when singular
 Mat adaptation(const Vec& fromWhite, const Vec& toWhite);  // Bradford
 
+// Extra brightness stored beside a finished picture (Ultra HDR), usually at lower resolution.
+struct GainMap {
+  int width = 0, height = 0;
+  std::vector<float> stops;              // added to the plain picture; 0 leaves it alone
+  float offsetPlain = 0, offsetHdr = 0;  // recovered = (plain + offsetPlain) * 2^stops - offsetHdr
+  float at(float x, float y) const;      // x and y from 0 to 1, read between samples
+  // Makes the typical gain none, so that only differences within the picture count and its exposure stays.
+  void balance();
+};
 // Upright scene-linear camera RGB. 1.0 in the brightest neutral channel is sensor white.
 struct Scene {
   int width = 0, height = 0;
@@ -20,11 +29,14 @@ struct Scene {
   Mat toXyz{};                 // camera RGB to XYZ, not adapted; neutral has Y = 1
   double baselineEV = 0;
   bool finished = false;       // from a finished picture, whose brightest values are only roughly right
+  GainMap gain;                // already applied to rgb; empty for most pictures
   double umPerPixel() const;   // on a 36 x 24 mm gate, contain fit
 };
 // Approximate scene from a finished 8-bit sRGB picture (RGBA). The tone curve, colour changes and
 // clipping already baked into such a file cannot be undone; this only reverses the sRGB encoding.
-Scene sceneFromSrgb(const uint8_t* rgba, int width, int height);
+// Display P3 pictures keep their wider colours. A gain map puts back highlights the picture flattened.
+enum class Primaries { Srgb, DisplayP3 };
+Scene sceneFromPicture(const uint8_t* rgba, int width, int height, Primaries primaries = Primaries::Srgb, GainMap gain = {});
 std::array<double, 2> gateMm(int width, int height);  // exposed width, height
 
 enum class Site : uint8_t { R, G, B };

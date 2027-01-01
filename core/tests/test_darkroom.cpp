@@ -155,6 +155,18 @@ int main(int argc, char** argv) {
       for (int x = 1; x < 360; ++x) speckle = std::max(speckle, double(std::abs(std::log2(red[y * 360 + x] / red[y * 360 + x - 1]))));
     std::printf("warm glow: largest step between neighbours %.2f stops\n", speckle);
     CHECK(speckle < 0.5);
+    // Lost in every channel, a strong warm light still goes from red through green to blue, not to pink.
+    const Scene flame = picture([](int x, int y) {
+      const double v = std::hypot(x - 180, y - 120) < 30 ? 60 : 0.5;
+      return Vec{v, 0.3 * v, 0.06 * v};
+    });
+    int core = 0;
+    for (auto& x : extendHighlights(flame, 2)) {
+      if (flame.clip[x.pixel] != 7) continue;
+      CHECK(x.rgb[0] > 1.5 * x.rgb[1] && x.rgb[1] > 1.2 * x.rgb[2], "%g %g %g", x.rgb[0], x.rgb[1], x.rgb[2]);
+      ++core;
+    }
+    CHECK(core > 1000, "%d", core);
     // A shaded yellow ball in front of a red wall takes its colour from itself, not from the wall.
     const Scene ball = picture([](int x, int y) {
       const double d = std::hypot(x - 180, y - 120) / 70;
@@ -231,6 +243,43 @@ int main(int argc, char** argv) {
   }
   // --- stages
   {
+    // --- a phone picture with a gain map and wide colours
+    {
+      const int W = 320, H = 240;
+      std::vector<uint8_t> flat(W * H * 4, 255);
+      for (int i = 0; i < W * H; ++i) {
+        const bool lamp = std::hypot(i % W - 160, i / W - 120) < 40;
+        for (int c = 0; c < 3; ++c) flat[4 * i + c] = lamp ? (c == 2 ? 180 : 255) : uint8_t(120 - 30 * c);
+      }
+      GainMap map{80, 60, std::vector<float>(80 * 60, 0.9f), 0.015f, 0.015f};
+      for (int i = 0; i < 80 * 60; ++i)
+        if (std::hypot(i % 80 - 39.5, i / 80 - 29.5) < 14) map.stops[i] = 2.0f;
+      const Scene plain = sceneFromPicture(flat.data(), W, H), lit = sceneFromPicture(flat.data(), W, H, Primaries::Srgb, map);
+      const size_t wall = 3 * (20 * W + 20), lamp = 3 * (120 * W + 160);
+      for (int c = 0; c < 3; ++c) {
+        CHECK(std::abs(lit.rgb[wall + c] - plain.rgb[wall + c]) < 1e-6, "the exposure of the rest stays");
+        CHECK(std::abs(lit.rgb[lamp + c] - ((plain.rgb[lamp + c] + 0.015f) * std::exp2(1.1f) - 0.015f)) < 1e-4);
+      }
+      CHECK(lit.clip == plain.clip);
+      // What was recorded is never lowered, and the cap holds for recorded and estimated light together.
+      for (double cap : {1.0, 3.0})
+        for (auto& x : extendHighlights(lit, cap))
+          for (int c = 0; c < 3; ++c) {
+            const float was = lit.rgb[3 * x.pixel + c];
+            CHECK(x.rgb[c] >= was && x.rgb[c] <= std::max(was * 1.0001f, float(std::exp2(cap)) * 1.02f * plain.rgb[3 * x.pixel + c]), "%g from %g", x.rgb[c], was);
+          }
+      // The same numbers mean a stronger red in Display P3, and white stays white.
+      const Scene wide = sceneFromPicture(flat.data(), W, H, Primaries::DisplayP3);
+      const Vec red{1, 0, 0}, one{1, 1, 1}, a = multiply(plain.toXyz, red), b = multiply(wide.toXyz, red), wa = multiply(plain.toXyz, one), wb = multiply(wide.toXyz, one);
+      CHECK(b[0] / (b[0] + b[1] + b[2]) > a[0] / (a[0] + a[1] + a[2]) + 0.03);
+      for (int c = 0; c < 3; ++c) CHECK(std::abs(wa[c] - wb[c]) < 1e-3);
+      Darkroom p(e);
+      const Json m = p.openPicture(flat.data(), W, H, Primaries::DisplayP3, map);
+      CHECK(m["wideColour"] == true && std::abs(m["extraHighlightStops"].get<double>() - 1.1) < 1e-4);
+      const Json first = p.render(recipe(), 320);
+      p.openPicture(flat.data(), W, H);
+      CHECK(p.render(recipe(), 320)["printPixels"] != first["printPixels"]);
+    }
     // --- the inspector agrees with the print it describes
     {
       std::vector<uint8_t> patches(360 * 240 * 4, 255);

@@ -1,5 +1,6 @@
 import { GrainCrew } from "./crew";
 import { finished } from "./files";
+import { extrasOf, gainStops } from "./picture";
 import type { Reply, Request } from "./protocol";
 import { load, withBytes, withString, type Engine } from "./wasm";
 
@@ -18,6 +19,14 @@ async function start(): Promise<Engine> {
     profileHashes[name] = await sha256(new TextEncoder().encode(JSON.stringify(value)));
   return engine;
 }
+// Some browsers accept a wide canvas and still squeeze its colours into sRGB.
+function keepsWideColour() {
+  const context = new OffscreenCanvas(1, 1).getContext("2d", { colorSpace: "display-p3" })!;
+  context.fillStyle = "color(display-p3 1 0 0)";
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1, { colorSpace: "display-p3" }).data;
+  return r > 250 && g < 5 && b < 5;
+}
 async function open(e: Engine, file: File): Promise<Result> {
   const buffer = await file.arrayBuffer();
   const head = new Uint8Array(buffer, 0, Math.min(12, buffer.byteLength));
@@ -31,12 +40,21 @@ async function open(e: Engine, file: File): Promise<Result> {
     } catch {
       return { ok: false, error: "This picture is damaged or incomplete." };
     }
+    const extras = extrasOf(buffer), wide = extras.wide && keepsWideColour(), colorSpace = wide ? "display-p3" : "srgb";
     const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+    const context = canvas.getContext("2d", { willReadFrequently: true, colorSpace })!;
     context.drawImage(image, 0, 0);
-    const { data, width, height } = context.getImageData(0, 0, image.width, image.height);
+    const { data, width, height } = context.getImageData(0, 0, image.width, image.height, wide ? { colorSpace } : undefined);
     image.close();
-    manifest = withBytes(e, data, (p) => e._dk_open_picture(p, width, height));
+    const map = await gainStops(extras, width, height);
+    const stops = new Uint8Array(map?.stops.buffer ?? new ArrayBuffer(0));
+    const g = e._malloc(stops.length || 1); // withBytes reports a lack of memory for the picture, which is far larger
+    try {
+      e.HEAPU8.set(stops, g);
+      manifest = withBytes(e, data, (p) => e._dk_open_picture(p, width, height, wide ? 1 : 0, g, map?.width ?? 0, map?.height ?? 0, extras.gain?.offsetPlain ?? 0, extras.gain?.offsetHdr ?? 0));
+    } finally {
+      e._free(g);
+    }
   } else {
     manifest = withBytes(e, new Uint8Array(buffer), (p) => e._dk_open(p, buffer.byteLength));
   }

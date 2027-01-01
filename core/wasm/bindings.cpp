@@ -41,10 +41,12 @@ EMSCRIPTEN_KEEPALIVE const char* dk_open(const uint8_t* data, size_t size) {
     return room->open(data, size);
   });
 }
-EMSCRIPTEN_KEEPALIVE const char* dk_open_picture(const uint8_t* rgba, int width, int height) {
+EMSCRIPTEN_KEEPALIVE const char* dk_open_picture(const uint8_t* rgba, int width, int height, int wide, const float* gain, int gainWidth, int gainHeight, float offsetPlain, float offsetHdr) {
   return guarded([&] {
     if (!room) throw std::runtime_error("Profiles are not loaded.");
-    return room->openPicture(rgba, width, height);
+    GainMap map{gainWidth, gainHeight, {}, offsetPlain, offsetHdr};
+    map.stops.assign(gain, gain + size_t(gainWidth) * gainHeight);
+    return room->openPicture(rgba, width, height, wide ? Primaries::DisplayP3 : Primaries::Srgb, std::move(map));
   });
 }
 EMSCRIPTEN_KEEPALIVE const char* dk_render(const char* recipe, int longEdge, int draft) {

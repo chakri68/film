@@ -58,7 +58,8 @@ class Darkroom {
  public:
   explicit Darkroom(Engine engine) : engine_(std::move(engine)), grain_(engine_.profiles()) {}
   Json open(const uint8_t* data, size_t size);  // the decoder manifest; the old photo stays on failure
-  Json openPicture(const uint8_t* rgba, int width, int height);  // finished sRGB picture, approximate
+  // A finished picture, approximate.
+  Json openPicture(const uint8_t* rgba, int width, int height, Primaries primaries = Primaries::Srgb, GainMap gain = {});
   void setScene(Scene s, std::string id);
   // Renders at most longEdge pixels on the long side, never enlarging.
   // Returns {width, height, negative, negativePixels, print, computed, milliseconds, ...}.

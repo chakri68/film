@@ -450,6 +450,7 @@ export function App() {
             <p className="note" id="photo-info">
               {photo.name}, {photo.manifest.sizes.oriented.join(" × ")}
               {photo.manifest.approximate && ". A finished picture, not a RAW file, so its own tone and colour changes stay in the print"}.
+              {(photo.manifest.extraHighlightStops ?? 0) > 0.05 && ` It holds HDR highlights, up to ${photo.manifest.extraHighlightStops!.toFixed(1)} stops brighter, and the film sees them.`}
             </p>
           )}
         </header>

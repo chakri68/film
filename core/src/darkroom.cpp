@@ -117,8 +117,11 @@ Json Darkroom::open(const uint8_t* data, size_t size) {
   setScene(std::move(s), fingerprint(data, size));
   return decoded_.manifest;
 }
-Json Darkroom::openPicture(const uint8_t* rgba, int width, int height) {
-  Scene s = sceneFromSrgb(rgba, width, height);
+Json Darkroom::openPicture(const uint8_t* rgba, int width, int height, Primaries primaries, GainMap gain) {
+  std::string id = fingerprint(rgba, size_t(width) * height * 4) + (primaries == Primaries::DisplayP3 ? "p3" : "");
+  if (!gain.stops.empty()) id += fingerprint(gain.stops.data(), gain.stops.size() * sizeof(float));
+  Scene s = sceneFromPicture(rgba, width, height, primaries, std::move(gain));
+  const float extra = s.gain.stops.empty() ? 0 : *std::max_element(s.gain.stops.begin(), s.gain.stops.end());
   const size_t n = size_t(width) * height;
   std::array<uint64_t, 3> count{};
   for (uint8_t c : s.clip)
@@ -126,6 +129,8 @@ Json Darkroom::openPicture(const uint8_t* rgba, int width, int height) {
   Decoded d;
   d.manifest = {{"ok", true},
                 {"approximate", true},
+                {"wideColour", primaries == Primaries::DisplayP3},
+                {"extraHighlightStops", extra},
                 {"renderable", true},
                 {"layout", {{"kind", "finished picture"}}},
                 {"sizes", {{"oriented", {width, height}}}},
@@ -133,7 +138,7 @@ Json Darkroom::openPicture(const uint8_t* rgba, int width, int height) {
                 {"warnings", {"This is a finished picture, not a RAW file. Its tone curve and colour changes stay in the print, so the result is approximate."}},
                 {"blockers", Json::array()}};
   decoded_ = std::move(d);
-  setScene(std::move(s), fingerprint(rgba, n * 4));
+  setScene(std::move(s), id);
   return decoded_.manifest;
 }
 void Darkroom::setScene(Scene s, std::string id) {
