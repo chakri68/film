@@ -1,6 +1,5 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
-import { recipeIn } from "./files";
 import { Brackets } from "./Brackets";
 import { Inspector } from "./Inspector";
 import { LightTable } from "./LightTable";
@@ -8,6 +7,7 @@ import { MarkLayer, MarkLegend } from "./Marks";
 import { meter, type Reading } from "./meter";
 import { follow, lock, Negatives, type Negative } from "./Negatives";
 import type { Manifest, Marks, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
+import { merge, projectText, readSaved, type Saved } from "./project";
 import { enlargement, longEdge, paint, placeAround, standIn } from "./region";
 import { CLOSE_UP, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, filmOf, isVivid, load, type FileFormat, type Recipe } from "./recipe";
 import { COLOUR, DEVELOPMENT, differences, DISPLAY, fileNote, FILM, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, NOISE, signed, sixth, stops, third } from "./settings";
@@ -67,7 +67,7 @@ export function App() {
   const [recipe, setRecipe] = useState<Recipe>(() => freshRecipe());
   const [info, setInfo] = useState<RenderInfo>();
   const [made, setMade] = useState<Recipe>(); // settings behind the finished print on screen
-  const [awaiting, setAwaiting] = useState<Recipe>(); // recipe whose photo is not open yet
+  const [awaiting, setAwaiting] = useState<Saved>(); // work whose photo is not open yet
   const [closeUp, setCloseUp] = useState<[number, number]>(); // centre, as fractions of the frame
   const [closeUpState, setCloseUpState] = useState<Progress | "done">();
   const [keptState, setKeptState] = useState<Progress | "done">();
@@ -85,6 +85,14 @@ export function App() {
   latest.current = recipe;
   const [history, setHistory] = useState(UNTOUCHED);
   const [negatives, setNegatives] = useState<Negative[]>([]); // locked ones of this photo
+  const stored = useRef(""); // the locked negatives as last saved or opened
+  const unsaved = negatives.length > 0 && JSON.stringify(negatives) !== stored.current;
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault(); // the browser then asks before it closes the page
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
   const before = useRef(recipe);
   useEffect(() => {
     const was = before.current;
@@ -343,25 +351,36 @@ export function App() {
     (inspecting ? setInspecting : setMetering)(at.map((v, i) => Math.min(1, Math.max(0, v + (way[i] * pixels) / [info.width, info.height][i]))) as [number, number]);
   }
 
-  // A recipe only applies to the photo it was made from.
+  // Saved work only applies to the photo it was made from. `mine` are the negatives locked so far.
   const adopt = useCallback(
-    async (opened: Recipe) => {
-      const saved = { ...opened, engineVersion: ENGINE, seed: opened.seed ?? SEED };
+    async (opened: Saved, mine: Negative[]) => {
+      const current = (r: Recipe): Recipe => ({ ...r, engineVersion: ENGINE, seed: r.seed ?? SEED });
+      const saved = current(opened.recipe), added = opened.negatives.map((n) => ({ ...n, recipe: current(n.recipe) }));
       // The engine checks every value before the controls or the current print change.
-      const checked = await call({ type: "render", recipe: saved, longEdge: LONG_EDGE, draft: false });
-      if (!checked.ok) {
-        setProblem(`The recipe was not applied. ${checked.error}`);
-        return false;
+      const refused = (error?: string) => (setProblem(`The ${opened.what} was not applied. ${error}`), false);
+      for (const n of added) {
+        const checked = await call({ type: "render", recipe: n.recipe, longEdge: 64, draft: false });
+        if (!checked.ok) return refused(`Negative ${n.number}: ${checked.error}`);
       }
+      const keeping = opened.kept && current(opened.kept), again = keeping && (await call({ type: "render", recipe: keeping, longEdge: LONG_EDGE, draft: false }));
+      if (again && !again.ok) return refused(`Kept print: ${again.error}`);
+      const checked = await call({ type: "render", recipe: saved, longEdge: LONG_EDGE, draft: false });
+      if (!checked.ok) return refused(checked.error);
       const changed = Object.entries(saved.resolved?.profiles ?? {}).filter(([name, hash]) => profiles.current[name] !== hash && !otherFilm(name, saved) && name !== "profile-provenance.json"); // that one only explains
       setAwaiting(undefined);
       window.clearTimeout(settle.current); // a slider let go a moment ago must not print its old settings afterwards
       setRecipe(saved);
+      if (opened.what === "project") {
+        const all = merge(mine, added);
+        if (!mine.length) stored.current = JSON.stringify(all);
+        setNegatives(all);
+        setKept(keeping && again?.picture ? { recipe: keeping, picture: again.picture } : undefined);
+      }
       const reasons = [
         ...(changed.length ? [`with different profiles (${changed.map(([n]) => n).join(", ")})`] : []),
-        ...(opened.engineVersion !== ENGINE ? ["by another version of the darkroom"] : []),
+        ...([opened.recipe, ...opened.negatives.map((n) => n.recipe)].some((r) => r.engineVersion !== ENGINE) ? ["by another version of the darkroom"] : []),
       ];
-      setProblem(reasons.length ? `This recipe was saved ${reasons.join(" and ")}. The print will not match exactly.` : "");
+      setProblem(reasons.length ? `This ${opened.what} was saved ${reasons.join(" and ")}. The print will not match exactly.` : "");
       void render(saved, false);
       return true;
     },
@@ -369,6 +388,7 @@ export function App() {
   );
 
   async function openPhoto(file: File) {
+    if (unsaved && !window.confirm("Your locked negatives are not saved. Opening another photograph removes them. Open it anyway?")) return;
     setCloseUp(undefined);
     setSpot(undefined);
     setStatus("Reading photograph…");
@@ -391,8 +411,8 @@ export function App() {
     setReading(undefined);
     setSaving(false);
     setPhoto({ name: file.name, sha256: r.sha256!, manifest: r.manifest });
-    if (awaiting && awaiting.source.sha256 === r.sha256) {
-      if (await adopt(awaiting)) return;
+    if (awaiting && awaiting.recipe.source.sha256 === r.sha256) {
+      if (await adopt(awaiting, [])) return;
       setAwaiting(undefined);
       const plain = freshRecipe(r.sha256, r.manifest.approximate);
       setRecipe(plain);
@@ -400,23 +420,18 @@ export function App() {
     }
     const next = freshRecipe(r.sha256, r.manifest.approximate);
     setRecipe(next);
-    if (awaiting) setProblem("This is not the photograph the recipe was made from, so the recipe was not applied.");
+    if (awaiting) setProblem(`This is not the photograph the ${awaiting.what} was made from, so the ${awaiting.what} was not applied.`);
     void render(next, false);
   }
-  async function openRecipe(file: File) {
-    let saved: Recipe;
-    try {
-      saved = JSON.parse((await recipeIn(file)) ?? (file.size < 1e6 ? await file.text() : ""));
-      if (saved?.schemaVersion !== 1 || typeof saved.source?.sha256 !== "string") throw new Error();
-    } catch {
-      return setProblem(/\.json$/i.test(file.name) ? `${file.name} is not a darkroom recipe.` : `${file.name} has no darkroom recipe in it.`);
-    }
-    if (photo?.sha256 === saved.source.sha256) {
-      if (await adopt(saved)) remember(recipe);
+  async function openSaved(file: File) {
+    const saved = await readSaved(file);
+    if (!saved) return setProblem(/\.json$/i.test(file.name) ? `${file.name} is not a darkroom recipe or project.` : `${file.name} has no darkroom recipe in it.`);
+    if (photo?.sha256 === saved.recipe.source.sha256) {
+      if (await adopt(saved, negatives)) remember(recipe);
       return;
     }
     setAwaiting(saved);
-    setProblem("Now open the photograph this recipe was made from.");
+    setProblem(`Now open ${saved.photoName ? `${saved.photoName}, ` : ""}the photograph this ${saved.what} was made from.`);
   }
   // The settings of the print on screen, with what they gave.
   function resolved(): Recipe {
@@ -427,6 +442,12 @@ export function App() {
     if (!info || !photo) return;
     const saved = resolved();
     save(new Blob([JSON.stringify(saved, null, 2)], { type: "application/json" }), `${stem(photo.name)}.recipe.json`);
+  }
+  function saveProject() {
+    if (!info || !photo) return;
+    save(new Blob([projectText(photo, resolved(), negatives, kept?.recipe)], { type: "application/json" }), `${stem(photo.name)}.darkroom.json`);
+    stored.current = JSON.stringify(negatives);
+    setNegatives([...negatives]); // no longer unsaved
   }
   const savePrint = () => canvas.current?.toBlob((b) => b && photo && save(b, `${stem(photo.name)}-print.png`), "image/png");
 
@@ -544,7 +565,7 @@ export function App() {
           {problem && <p id="problem" role="alert">{problem}</p>}
           <div className="row">
             <FileButton id="photo" primary disabled={!ready || busy} onFile={openPhoto}>Open photo</FileButton>
-            <FileButton id="recipe" disabled={!ready || busy} accept=".json,.jpg,.jpeg,.tif,.tiff,.png" onFile={openRecipe}>Open recipe</FileButton>
+            <FileButton id="recipe" disabled={!ready || busy} accept=".json,.jpg,.jpeg,.tif,.tiff,.png" onFile={openSaved}>Open saved</FileButton>
           </div>
           <div className="row history">
             <button type="button" id="undo" title="Ctrl+Z" disabled={!can("past")} onClick={() => travel("past", "future")}>Undo</button>
@@ -678,7 +699,7 @@ export function App() {
               <Choice label="File type" value={format} options={FORMATS} onChange={setFormat} />
               <p className="note">{FORMAT_NOTES[format]}</p>
               <label className="check"><input type="checkbox" id="with-recipe" checked={withRecipe} onChange={(e) => setWithRecipe(e.target.checked)} /> Put the recipe in the file</label>
-              <p className="note">{withRecipe ? "Open recipe can then read the settings back from the picture." : "The file will not say how it was made."} Camera details and location are never included.</p>
+              <p className="note">{withRecipe ? "Open saved can then read the settings back from the picture." : "The file will not say how it was made."} Camera details and location are never included.</p>
               <p id="estimate" role="status">
                 {estimate
                   ? `${photo.manifest.sizes.oriented.join(" × ")}. Takes about ${duration(estimate.milliseconds)} and ${megabytes(estimate.memoryBytes)} of memory.${estimate.fileBytes ? ` The file will be ${megabytes(estimate.fileBytes)}.` : ""}`
@@ -696,6 +717,8 @@ export function App() {
             <button type="button" id="save-print" disabled={!settled} onClick={savePrint}>Save small</button>
             <button type="button" id="save-recipe" disabled={!settled} onClick={saveRecipe}>Save recipe</button>
           </div>
+          <button type="button" id="save-project" className="wide project" disabled={!settled} onClick={saveProject}>Save project</button>
+          <p className="note">A project holds your settings, locked negatives and kept print. Keep it with the photo, which is not inside. Open saved brings it back.</p>
           <p className="note">Grain looks fine in the small preview because each of its pixels covers many grains. Close-ups and full-size prints draw the grains one by one. Full size can take several minutes. Files stay on this computer.</p>
           <p className="note"><a href="https://github.com/chakri68/film">Source code</a> · <a href="/wasm/licences.txt">Open-source licences</a></p>
         </footer>

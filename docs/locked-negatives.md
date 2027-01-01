@@ -11,4 +11,4 @@
 
 A negative is stored as its settings and not as pixels. The engine gives the same negative for the same settings, and a test checks that the negative, the print and every pixel's hash are the same after going back.
 
-Limits: the list belongs to the open photo and is lost when another photo is opened or the page is closed. Save recipe holds only the negative being printed.
+**Save project** keeps the whole list in a file, see `projects.md`. The app asks before unsaved locked negatives would be lost, when another photo is opened or the page is closed.

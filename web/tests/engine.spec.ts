@@ -742,8 +742,68 @@ test("a locked negative stays as it was while others are tried", async ({ page }
   await page.click("#unlock");
   await expect(locked).toHaveCount(2);
   expect(await savedRecipe(page)).toEqual(proof); // only the list changes
+  page.once("dialog", (d) => d.dismiss()); // unsaved work is not dropped without asking
+  await page.setInputFiles("#photo", portrait);
+  await expect(locked).toHaveCount(2);
+  page.once("dialog", (d) => d.accept());
   await open(page, portrait);
   await expect(locked).toHaveCount(0);
+});
+
+test("a project brings back all the work in a fresh browser", async ({ page, browser }) => {
+  await open(page, campfire);
+  const locked = (p: Page) => p.getByRole("list", { name: "Locked negatives" }).getByRole("button");
+  await slide(page, "print-exposure", 2);
+  const first = await savedRecipe(page);
+  await page.click("#lock");
+  await page.getByText("Day 160D", { exact: true }).click();
+  await slide(page, "exposure", -3);
+  await slide(page, "yellow", 2);
+  const second = await savedRecipe(page);
+  await page.click("#lock");
+  await page.click("#keep");
+  await page.locator(".choice").getByText("Push 1").click();
+  const last = await savedRecipe(page), keptPixels = await pixelsOf(page, "Kept print"), labels = await locked(page).allInnerTexts();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save-project")]);
+  expect(download.suggestedFilename()).toBe("hdrplus-0006_20160721_220618_556-merged.darkroom.json");
+  const text = readFileSync(await download.path(), "utf8");
+
+  const context = await browser.newContext(), fresh = await context.newPage(); // as on another computer
+  await fresh.goto("/");
+  await expect(status(fresh)).toHaveText("Open a photograph to begin.");
+  await fresh.setInputFiles("#recipe", asFile("work.darkroom.json", text));
+  await expect(problem(fresh)).toHaveText("Now open hdrplus-0006_20160721_220618_556-merged.dng, the photograph this project was made from.");
+  await open(fresh, portrait);
+  await expect(problem(fresh)).toContainText("This is not the photograph the project was made from");
+  await open(fresh, campfire);
+  await expect(locked(fresh)).toHaveCount(2);
+  await expect(problem(fresh)).toHaveCount(0);
+  expect(await savedRecipe(fresh)).toEqual(last);
+  expect(await locked(fresh).allInnerTexts()).toEqual(labels);
+  await expect.poll(() => pixelsOf(fresh, "Kept print")).toBe(keptPixels);
+  await locked(fresh).nth(0).click();
+  expect(await savedRecipe(fresh)).toEqual(first);
+  await locked(fresh).nth(1).click();
+  expect(await savedRecipe(fresh)).toEqual(second);
+  await context.close();
+
+  // Opened over other work, it adds to the locked negatives and takes none away.
+  await page.click("#lock");
+  await page.setInputFiles("#recipe", asFile("work.darkroom.json", text));
+  await savedRecipe(page);
+  await expect(locked(page)).toHaveCount(3);
+  // Mistakes change nothing.
+  const project = JSON.parse(text);
+  const damaged = structuredClone(project), doubled = structuredClone(project), foreign = structuredClone(project);
+  damaged.negatives[1].recipe.exposureEV = 40;
+  doubled.negatives[1].number = 1;
+  foreign.negatives[0].recipe.source.sha256 = "another photo";
+  for (const [wrong, message] of [[damaged, "Negative 2"], [doubled, "is not a darkroom recipe or project"], [foreign, "is not a darkroom recipe or project"]] as const) {
+    await page.setInputFiles("#recipe", asFile("wrong.json", JSON.stringify(wrong)));
+    await expect(problem(page)).toContainText(message);
+    expect(await savedRecipe(page)).toEqual(last);
+    await expect(locked(page)).toHaveCount(3);
+  }
 });
 
 test("an opened recipe can be undone", async ({ page }) => {

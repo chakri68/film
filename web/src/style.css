@@ -43,6 +43,7 @@ figcaption strong { color: #dedede; font-weight: 600; }
 .mark-camera { background: repeating-linear-gradient(-45deg, #fff 0 2px, #d55181 2px 5px); }
 .mark-white { background: #3987e5; }
 .mark-black { background: #c98500; }
+.project { margin-top: 8px; }
 .negatives { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .negatives button { width: 100%; display: grid; text-align: left; background: none; }
 .negatives span { color: #a8a8a8; font-size: 13px; }
