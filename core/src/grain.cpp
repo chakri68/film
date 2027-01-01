@@ -142,6 +142,8 @@ GrainModel::GrainModel(const Profiles& p) {
       g.radius = between(c, p.grain.radiusUm[layer]);
       g.starved = starved[c];
       g.perUm2 = present / (g.dye * share(g.starved, 1));
+      const double part = std::min(1.0, kMostGrains / (g.perUm2 * kGrainCellUm * kGrainCellUm));
+      g.drawn = std::sqrt(part), g.perUm2 *= part, g.dye /= g.drawn;
       for (size_t i = 0; i < order.size(); ++i) {
         g.develops[order[i]] = float(amount[i][c] / present);
         maxRadius_ = std::max(maxRadius_, g.radius * p.presets.at(order[i]).cloudScale * radiusFactor[63]);
@@ -154,7 +156,15 @@ double GrainModel::mean(int layer, double logH, const std::string& process) cons
   double s = 0;
   for (auto& g : layers[layer]) {
     const double a = activation(float(logH - g.logH));
-    s += g.perUm2 * g.dye * g.develops.at(process) * a * share(g.starved, a);
+    s += g.perUm2 * g.dye / g.drawn * g.develops.at(process) * a * share(g.starved, a);
+  }
+  return s;
+}
+double GrainModel::smooth(int layer, double logH, const std::string& process) const {
+  double s = 0;
+  for (auto& g : layers[layer]) {
+    const double a = activation(float(logH - g.logH));
+    s += g.perUm2 * g.dye * (1 / g.drawn - 1) * g.develops.at(process) * a * share(g.starved, a);
   }
   return s;
 }
@@ -263,6 +273,20 @@ void depositGrains(const GrainModel& m, const std::string& process, double cloud
   const float invCell = float(1 / out.cell), offsetX = float(out.x0), offsetY = float(out.y0);
   std::array<float, 64> inverseFactor;
   for (int i = 0; i < 64; ++i) inverseFactor[i] = 1 / m.radiusFactor[i];
+
+  // The dye of grains too dense to draw. It follows the light at each cell; the small spread of a cloud does not matter here.
+  {
+    constexpr float kFrom = -4;
+    constexpr int kPer = 64, kCount = 8 * kPer;
+    std::array<float, kCount + 2> table;
+    for (int i = 0; i < kCount + 2; ++i) table[i] = float(m.smooth(layer, kFrom + double(i) / kPer, process));
+    for (int y = 0; y < out.height; ++y)
+      for (int x = 0; x < out.width; ++x) {
+        const float t = std::clamp((light.at(float(out.x0 + (x + 0.5) * out.cell), float(out.y0 + (y + 0.5) * out.cell)) - kFrom) * kPer, 0.f, float(kCount));
+        const int i = int(t);
+        out.dye[size_t(y) * out.width + x] += table[i] + (t - i) * (table[i + 1] - table[i]);
+      }
+  }
 
   auto deposit = [&](float x, float y, float r, float inverse, float dye) {  // cells
     const int column = down(x - r), line = down(y - r);

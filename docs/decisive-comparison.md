@@ -1,6 +1,6 @@
 # The decisive comparison
 
-1 January 2027. Engine 0.8.0.
+1 January 2027. Engine 0.8.1.
 
 The specification asks for one test above all: take a scene normally, take it a stop under and push the film one stop, and take it a stop under and correct that while printing. With the face printed equally bright, the three must differ in more than brightness.
 
@@ -47,6 +47,10 @@ The missing part was the dye supply. In each layer the fast grains are large but
 | Now | 0.83 | 1.17 | 1.09 | 1 | 0.94 | 0.90 | 0.87 |
 
 Grain at mid grey in the normal process was kept the same in every layer, and tone curves and colours do not change. Shadows gain a little texture and lights lose a little.
+
+## Speed (engine 0.8.1)
+
+Sharing the supply needs many more small grains, and engine 0.8.0 took almost twice as long for a full-size print. Where a class has more than 500 grains in a 16 x 16 um cell, the engine now draws only a part f of them, each with 1 / sqrt(f) of the dye, and lays the remaining 1 - sqrt(f) of the dye down evenly. The mean and the variance stay exactly the same, and the measured spectrum, the preview match and all grain tests agree with drawing them all. A bright 1400 x 1000 test area went from 48 s to 15 s, against 17 s before the grain change.
 
 ## Limits
 

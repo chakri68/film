@@ -6,11 +6,16 @@
 namespace darkroom {
 constexpr double kGrainCellUm = 16;  // film cells that seed the grains; never tied to pixels or tiles
 
+// Where a class is denser than this per generator cell, far more than can be told apart, only a part f of its grains is
+// drawn, each with 1 / sqrt(f) of the dye, and 1 - sqrt(f) of the dye is laid down evenly. Mean and variance stay exact.
+constexpr double kMostGrains = 500;
+
 // Grains sharing one sensitivity and mean size.
 struct GrainClass {
   double logH = 0;     // log10 exposure at which half of them become developable
-  double perUm2 = 0;   // grains present, developed or not
-  double dye = 0;      // mean dye per developed grain, amount x um^2
+  double perUm2 = 0;   // grains drawn, developed or not
+  double dye = 0;      // mean dye per developed grain, amount x um^2, before sharing the supply
+  double drawn = 1;    // part of the dye that is drawn as grains, see kMostGrains; the rest is smooth
   double starved = 0;  // how far the dye supply falls short once all of them want it, see share()
   double radius = 0;   // mean dye cloud half-width, um, at normal development
   std::map<std::string, float> develops;  // chance that a developable grain develops, by process
@@ -35,6 +40,7 @@ class GrainModel {
     return z < 1e-6 ? 1 : (1 - std::exp(-z)) / z;
   }
   double mean(int layer, double logH, const std::string& process) const;      // dye amount above fog
+  double smooth(int layer, double logH, const std::string& process) const;    // the part of mean() without grains
   double variance(int layer, double logH, const std::string& process) const;  // times area, amount^2 x um^2
   double cloudSigma(int layer, const std::string& process) const;  // typical spread of a dye cloud along one axis, um
   double worstError() const { return worst_; }  // of the mean against the curves, dye amount
