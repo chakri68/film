@@ -460,7 +460,7 @@ test("a small picture prints at full size, and old recipes still open", async ({
   const seen = JSON.parse(execFileSync("python3", [join(import.meta.dirname, "read_prints.py"), ...["png", "tif", "jpg"].map((e) => info.outputPath(`print.${e}`))]).toString());
   expect(seen.size).toEqual([[300, 200], [300, 200], [300, 200]]);
   expect(seen.tiffBits).toEqual([16, 16, 16]);
-  expect(seen.tiffAgainstPng).toBeLessThanOrEqual(0.51); // of 255
+  expect(seen.tiffAgainstPng).toBeLessThan(1.003); // of 255; the PNG is those values rounded up or down by the dither
   expect(seen.tiffFiner).toBe(true);
   expect(seen.jpegAgainstPng).toBeLessThan(3);
   expect(seen.profileError).toBeLessThan(1.01); // of 255, converting to the reader's own sRGB

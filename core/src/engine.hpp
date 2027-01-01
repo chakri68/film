@@ -9,13 +9,19 @@ enum class Display { Optimised, Proof };
 
 double transmission(double density);  // 10^-density
 
+// Rounding to 8 bits leaves bands where there is too little grain to hide them, in deep shadow and next to paper white.
+// Each pixel instead rounds down after adding its own amount, 0 to just under 1, so averages are right and whole values stay.
+// The amounts follow the R2 sequence, which spreads evenly, by the position in the whole frame, so tiles fit together.
+inline uint32_t ditherAt(int x, int y, int channel) { return uint32_t(x) * 3242174889u + uint32_t(y) * 2447445414u + uint32_t(channel) * 1431655765u; }
+constexpr float kDitherUnit = 1 / 65536.f;  // times the upper 16 bits, few enough that 255 and the amount stay below 256 in a float
+
 // Dye amounts to encoded display RGB, sampled from a spectral model on a grid.
 struct PrintTransform {
   int n = 0;
   Vec3 low{}, scale{};
   std::vector<float> grid;  // n^3 x 3, and one unused value
   void apply(const float* dyes, float* rgb) const;
-  void apply(const float* dyes, uint8_t* rgba, size_t count) const;  // the same for many, as 8 bits
+  void apply(const float* dyes, uint8_t* rgba, int width, int height) const;  // the same for a picture, as dithered 8 bits
 };
 // One spot on its way through the enlarger and paper.
 struct PrintTrace {

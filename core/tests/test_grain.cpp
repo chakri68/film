@@ -267,14 +267,14 @@ int main(int argc, char** argv) {
     bool refused = false;
     try { d.beginReference(recipe(), 0, {0, 0, 512, 512}); } catch (const std::exception&) { refused = true; }
     CHECK(refused);
-    // 16 bits hold the same print, finer: rounding them gives the 8-bit one.
+    // 16 bits hold the same print, finer: the 8-bit one is those values rounded up or down by the dither.
     ReferenceOptions fine;
     fine.samples = 4, fine.sixteen = true;
     d.beginReference(recipe(), 0, {1440, 0, 64, 64}, fine);
     const TileImage deep = d.renderPatch(d.referencePatch(0));
     bool same = !deep.deep.empty() && deep.deep.size() * 4 == deep.pixels.size() * 3, finer = false;
     for (size_t i = 0; same && i < deep.deep.size(); ++i) {
-      same = std::abs(deep.deep[i] / 257.0 - deep.pixels[i / 3 * 4 + i % 3]) <= 0.51;
+      same = std::abs(deep.deep[i] / 257.0 - deep.pixels[i / 3 * 4 + i % 3]) < 1.003;
       finer |= deep.deep[i] % 257 != 0;
     }
     CHECK(same && finer);

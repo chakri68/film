@@ -453,6 +453,43 @@ int main(int argc, char** argv) {
     n.setScene(s, "unknown");
     CHECK(n.render(q, 240)["printPixels"] == plain["printPixels"]);
   }
+  // --- dithering: smooth shadows keep their average in 8 bits, whole values stay, and tiles agree with the whole frame
+  {
+    PrintTransform flat;  // gives back its input
+    flat.n = 2, flat.low = {0, 0, 0}, flat.scale = {1, 1, 1};
+    for (int i = 0; i < 8; ++i)
+      for (int bit : {4, 2, 1}) flat.grid.push_back(i & bit ? 1.f : 0.f);
+    flat.grid.push_back(0);
+    const int W = 64, H = 64;
+    std::vector<float> in(W * H * 3);
+    std::vector<uint8_t> out(W * H * 4);
+    for (double level : {0.0, 0.1, 7.0, 9.25, 9.5, 14.9, 200.3, 254.6, 255.0}) {
+      std::fill(in.begin(), in.end(), float(level / 255));
+      flat.apply(in.data(), out.data(), W, H);
+      for (int c = 0; c < 3; ++c) {
+        double mean = 0;
+        int low = 255, high = 0;
+        for (int i = 0; i < W * H; ++i) mean += out[4 * i + c] / double(W * H), low = std::min<int>(low, out[4 * i + c]), high = std::max<int>(high, out[4 * i + c]);
+        CHECK(std::abs(mean - level) < 0.01, "%g became %g", level, mean);
+        CHECK(high - low <= 1 && out[3] == 255, "%g spread from %d to %d", level, low, high);
+      }
+    }
+    std::vector<uint8_t> dim(128 * 96 * 4, 255);
+    for (int i = 0; i < 128 * 96; ++i)
+      for (int c = 0; c < 3; ++c) dim[4 * i + c] = uint8_t(i % 128 / 4);
+    Darkroom d(e);
+    d.openPicture(dim.data(), 128, 96);
+    auto part = [&](Region region) {
+      const Json j = d.beginReference(recipe(), 0, region, {});
+      for (int i = 0; i < j["tiles"]; ++i) d.renderReferenceTile(i);
+      return d.referencePixels();
+    };
+    const auto whole = part({}), crop = part({37, 21, 50, 40});
+    int wrong = 0;
+    for (int y = 0; y < 40; ++y)
+      for (int x = 0; x < 200; ++x) wrong += crop[200 * y + x] != whole[4 * (128 * (21 + y) + 37) + x];
+    CHECK(wrong == 0, "%d values of a close-up differ from the whole print", wrong);
+  }
   // --- the light table: the negative alone, and the print as if nobody had looked
   {
     for (const char* process : {"normal", "push-one", "pull-one"}) {

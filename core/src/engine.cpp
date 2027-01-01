@@ -377,13 +377,20 @@ void PrintTransform::apply(const float* dyes, float* rgb) const {
   const Four out = Lookup(*this)(Four{dyes[0], dyes[1], dyes[2], 0});
   for (int c = 0; c < 3; ++c) rgb[c] = out[c];
 }
-void PrintTransform::apply(const float* dyes, uint8_t* rgba, size_t count) const {
+void PrintTransform::apply(const float* dyes, uint8_t* rgba, int width, int height) const {
   const Lookup look(*this);
-  for (size_t i = 0; i < count; ++i, dyes += 3, rgba += 4) {
-    const Four in = i + 1 < count ? Lookup::load(dyes) : Four{dyes[0], dyes[1], dyes[2], 0};
-    const Whole v = __builtin_convertvector(look(in) * all(255) + all(0.5f), Whole);
-    const uint32_t packed = uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16 | 0xff000000u;
-    std::memcpy(rgba, &packed, 4);
+  typedef uint32_t Bits __attribute__((vector_size(16)));
+  const uint32_t across = ditherAt(1, 0, 0);
+  const Bits step{across, across, across, across};
+  for (int y = 0; y < height; ++y) {
+    Bits at{ditherAt(0, y, 0), ditherAt(0, y, 1), ditherAt(0, y, 2), 0};
+    for (int x = 0; x < width; ++x, dyes += 3, rgba += 4, at += step) {
+      const Four in = x + 1 < width || y + 1 < height ? Lookup::load(dyes) : Four{dyes[0], dyes[1], dyes[2], 0};
+      const Four amount = __builtin_convertvector((Whole)(at >> 16), Four) * all(kDitherUnit);
+      const Whole v = __builtin_convertvector(look(in) * all(255) + amount, Whole);
+      const uint32_t packed = uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16 | 0xff000000u;
+      std::memcpy(rgba, &packed, 4);
+    }
   }
 }
 

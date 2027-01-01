@@ -350,9 +350,8 @@ Json Darkroom::lightTable(const Json& recipe, int longEdge) {
   Json computed;
   const Preview& v = developPreview(r, longEdge, computed);
   if (r.process != tableProcess_) table_ = engine_.lightTableTransform(r.process), tableProcess_ = r.process;
-  const size_t count = v.negative.size() / 3;
-  tablePixels_.resize(count * 4);
-  table_.apply(v.negative.data(), tablePixels_.data(), count);
+  tablePixels_.resize(v.negative.size() / 3 * 4);
+  table_.apply(v.negative.data(), tablePixels_.data(), v.light.width, v.light.height);
   return {{"width", v.light.width}, {"height", v.light.height}, {"negativePixels", v.negativePixels}, {"computed", computed},
           {"bareFilm", engine_.display(engine_.lightTable(engine_.profiles().presets.at(r.process).fogDye), Display::Proof)}};
 }
@@ -373,7 +372,7 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   }
   if (const std::string key = v.negativeKey + "|" + transformKey; key != v.pixelsKey) {
     v.pixels.resize(size_t(w) * h * 4);
-    transform_.apply(v.negative.data(), v.pixels.data(), size_t(w) * h);
+    transform_.apply(v.negative.data(), v.pixels.data(), w, h);
     v.pixelsKey = key;
     computed.push_back("print");
   }
@@ -601,7 +600,8 @@ TileImage renderTile(const Profiles& p, const GrainModel& grain, const PrintTran
       const size_t to = size_t(y) * w + x;
       for (int c = 0; c < 3; ++c) {
         const double v = encode(sum[c] * share);
-        out.pixels[4 * to + c] = uint8_t(std::lround(255 * v));
+        const double dither = (ditherAt(patch.tile.x + x, patch.tile.y + y, c) >> 16) * double(kDitherUnit);
+        out.pixels[4 * to + c] = uint8_t(std::clamp(255 * v + dither + 1e-6, 0.0, 255.0));
         if (!out.deep.empty()) out.deep[3 * to + c] = uint16_t(std::lround(65535 * v));
         if (!out.dyes.empty()) out.dyes[3 * to + c] = float(amount[c] * share);
       }
