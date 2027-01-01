@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "./engine";
-import { LONG_EDGE, type Recipe } from "./recipe";
+import type { Recipe } from "./recipe";
 import { stops } from "./settings";
 
 const OFFSETS = [-1, -0.5, 0, 0.5, 1];
 
 // One print in five bands, half a stop apart. `recipe` is missing while a setting is still moving.
-export function TestStrip(p: { recipe?: Recipe; onPick: (exposureEV: number) => void; onProblem: (text: string) => void }) {
+export function TestStrip(p: { recipe?: Recipe; longEdge: number; onPick: (exposureEV: number) => void; onProblem: (text: string) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [bands, setBands] = useState<number[]>();
   const { recipe } = p;
@@ -18,7 +18,7 @@ export function TestStrip(p: { recipe?: Recipe; onPick: (exposureEV: number) => 
       const exposures = OFFSETS.map((d) => centre + d);
       const pictures = [];
       for (const exposureEV of exposures) {
-        const r = await call({ type: "render", recipe: { ...recipe, print: { ...recipe.print, exposureEV } }, longEdge: LONG_EDGE, draft: false });
+        const r = await call({ type: "render", recipe: { ...recipe, print: { ...recipe.print, exposureEV } }, longEdge: p.longEdge, draft: false });
         if (!current) return;
         if (!r.picture) return p.onProblem(`The test strip could not be made. ${r.error}`);
         pictures.push(r.picture);

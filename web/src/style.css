@@ -4,9 +4,13 @@
 body { margin: 0; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100vh; }
 .easel { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 28px; min-width: 0; min-height: 0; }
-.easel canvas { max-width: 100%; max-height: calc(100vh - 56px); }
-.easel figure canvas.actual { object-fit: none; } /* a narrow window crops grain, never resizes it */
-.easel figure:has(figcaption) canvas { max-height: calc(100vh - 116px); }
+/* A print fills the room there is, up to the photo's own pixels. --shape and --most come from the photo. */
+.easel { --room: calc(100vh - 56px); }
+.easel figure:has(figcaption) { --room: calc(100vh - 116px); }
+.prints, .easel figure { width: 100%; }
+.sheet, .strip, .easel figure > canvas { width: min(100%, var(--room) * var(--shape, 1), var(--most, 100%)); }
+.sheet canvas, .strip canvas { width: 100%; }
+.easel figure > canvas.actual { width: auto; max-width: 100%; object-fit: cover; } /* a narrow window crops grain, never resizes it */
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .strip { position: relative; }
 .strip canvas { display: block; }
@@ -30,7 +34,7 @@ footer .row p { margin: 0; font-variant-numeric: tabular-nums; }
 .check input { margin: 0; width: 16px; height: 16px; }
 .sheet { position: relative; display: grid; }
 .inspecting { align-content: safe center; gap: 16px; overflow-y: auto; }
-.easel.inspecting figure:has(figcaption) canvas { max-height: max(200px, calc(100vh - 410px)); }
+.easel.inspecting figure:has(figcaption) { --room: max(200px, calc(100vh - 410px)); }
 .inspecting .sheet canvas { cursor: crosshair; touch-action: none; }
 .marker { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000; pointer-events: none; }
 .inspector { width: 100%; max-width: 940px; display: grid; grid-template-columns: minmax(0, 1fr) 230px 230px; gap: 12px 20px; align-items: start; }
@@ -95,5 +99,5 @@ output { font-variant-numeric: tabular-nums; }
 @media (max-width: 800px) {
   main { grid-template-columns: 1fr; height: auto; }
   .easel { padding: 12px; min-height: 40vh; }
-  .easel canvas { max-height: 60vh; }
+  .easel, .easel figure:has(figcaption) { --room: 60vh; }
 }

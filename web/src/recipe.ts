@@ -24,7 +24,8 @@ export const ENGINE = "0.5.0"; // raise whenever the same recipe would print dif
 // Saved pictures carry their recipe after this mark, as its length, a colon and the JSON.
 export const RECIPE_MARK = "darkroom-recipe:";
 export type FileFormat = "jpeg" | "tiff" | "png";
-export const LONG_EDGE = 1024;
+export const LONG_EDGE = 1024; // while controls move, and for the record in a recipe
+export const SHARP_EDGE = 2560; // the most for the print on screen, once settled
 export const CLOSE_UP = 512;
 export const CLOSE_UP_FRAME = 4000; // smaller pictures are enlarged to this long edge, so grain is always seen alike
 export const SEED = 84217; // also used for recipes saved before grain existed

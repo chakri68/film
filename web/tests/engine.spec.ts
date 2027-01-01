@@ -574,26 +574,26 @@ test("timing: close-up", async ({ page }, info) => {
 test("timing: edits", async ({ page }, info) => {
   await open(page, campfire);
   const p95 = (v: number[]) => v.sort((a, b) => a - b)[Math.floor(v.length * 0.95)];
-  const measure = (kind: string, draft: boolean) =>
+  const measure = (kind: string, draft: boolean, longEdge = 1024) =>
     page.evaluate(
-      async ({ recipe, kind, draft }) => {
+      async ({ recipe, kind, draft, longEdge }) => {
         const times = [];
         for (let i = 0; i < 100; i++) {
           const r = structuredClone(recipe);
           if (kind === "print") r.print.exposureEV = (i % 50) / 25 - 1 + 0.001;
           else r.exposureEV = (i % 50) / 25 - 1 + 0.001;
           const start = performance.now();
-          const reply = await (window as any).darkroomCall({ type: "render", recipe: r, longEdge: 1024, draft });
+          const reply = await (window as any).darkroomCall({ type: "render", recipe: r, longEdge, draft });
           if (!reply.ok) throw new Error(reply.error);
           times.push(performance.now() - start);
         }
         return times;
       },
-      { recipe: freshRecipe(), kind, draft },
+      { recipe: freshRecipe(), kind, draft, longEdge },
     );
-  const print = p95(await measure("print", true)), exposure = p95(await measure("exposure", true)), settled = p95(await measure("exposure", false));
-  console.log(`[${info.project.name}] p95 of 100: print ${print.toFixed(0)} ms, exposure ${exposure.toFixed(0)} ms, settled ${settled.toFixed(0)} ms`);
-  expect(settled).toBeLessThan(500);
+  const print = p95(await measure("print", true)), exposure = p95(await measure("exposure", true)), settled = p95(await measure("exposure", false)), sharp = p95(await measure("exposure", false, 1540));
+  console.log(`[${info.project.name}] p95 of 100: print ${print.toFixed(0)} ms, exposure ${exposure.toFixed(0)} ms, settled ${settled.toFixed(0)} ms, sharp ${sharp.toFixed(0)} ms`);
+  expect(Math.max(settled, sharp)).toBeLessThan(500);
 });
 
 test("timing: three full-size prints in a row", async ({ page }, info) => {
@@ -611,4 +611,31 @@ test("timing: three full-size prints in a row", async ({ page }, info) => {
     console.log(`[${info.project.name}] full 12 MP print ${i + 1}: ${(r.milliseconds / 1000).toFixed(0)} s, heap ${Math.round(r.heapBytes / 2 ** 20)} MiB, PNG ${Math.round(r.bytes / 1e6)} MB`);
   }
   expect(new Set(hashes).size).toBe(1);
+});
+
+test.describe("on a screen with fine pixels", () => {
+  test.use({ deviceScaleFactor: 2, viewport: { width: 1280, height: 900 } });
+  test("the settled print and close-ups have one pixel for each screen pixel", async ({ page }) => {
+    await open(page, campfire);
+    const print = page.getByLabel("Current print");
+    const scale = (name: string) => page.getByLabel(name).evaluate((c: HTMLCanvasElement) => (c.getBoundingClientRect().width * devicePixelRatio) / c.width);
+    await expect.poll(() => scale("Current print")).toBeCloseTo(1, 2);
+    const box = (await print.boundingBox())!;
+    expect(await print.evaluate((c: HTMLCanvasElement) => Math.max(c.width, c.height))).toBeGreaterThan(1100);
+    // The layout stays still while a setting moves, and the sharp print comes back.
+    const before = await print.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+    await print.evaluate((c: HTMLCanvasElement) => {
+      const sizes: [number, number][] = ((window as any).sizes = []);
+      new MutationObserver(() => sizes.push([c.width, c.getBoundingClientRect().width])).observe(c, { attributes: true, attributeFilter: ["width"] });
+    });
+    await slide(page, "print-exposure", 1);
+    await expect.poll(() => page.evaluate(() => (window as any).sizes.length)).toBeGreaterThan(1);
+    await expect.poll(() => scale("Current print")).toBeCloseTo(1, 2);
+    const sizes: [number, number][] = await page.evaluate(() => (window as any).sizes);
+    expect(Math.min(...sizes.map(([pixels]) => pixels))).toBe(1024);
+    for (const [, shown] of sizes) expect(Math.abs(shown - box.width)).toBeLessThan(1);
+    expect(await print.evaluate((c: HTMLCanvasElement) => c.toDataURL())).not.toBe(before);
+    await print.click();
+    expect(await scale("Close-up with grain")).toBeCloseTo(1, 2);
+  });
 });

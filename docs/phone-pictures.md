@@ -7,7 +7,7 @@ Recent phones save an ordinary JPEG with two extras: a Display P3 profile, and a
 ## What happens now
 
 - **Colours.** With a wide profile the picture is read as Display P3 and its numbers go to the film with the P3 primaries. Any profile with a stronger red than sRGB's counts as wide; the browser converts it to P3. A browser that cannot hold wide colours falls back to sRGB.
-- **Highlights.** The gain map is turned upright, read smoothly between its samples and applied to the light. Its typical (median) gain is taken as none, so the exposure of the picture as a whole stays.
+- **Highlights.** The gain map is turned upright, read smoothly between its samples and applied to the light. The gain of its least brightened tenth is taken as none, so plain places keep their exposure, even below a large bright sky.
 - **Clipped places.** The highlight estimate still works from the plain picture's values, as those tell what was clipped. Recorded extra light counts towards its cap of 3 stops.
 - **Damage.** An unreadable gain map, or one of another shape, is ignored and the plain picture opens.
 
@@ -26,5 +26,5 @@ The extra light uncovered a fault in the highlight estimate. Where every channel
 
 - Only JPEGs with an `hdrgm` gain map are read. HEIC and AVIF gain maps, and the newer ISO 21496-1 form without `hdrgm` data, are not.
 - A coloured gain map is averaged to grey.
-- Where more than half of the frame was brightened, the median is no longer "none" and the rest would come out darker.
+- Where more than nine tenths of the frame was brightened, the rest would come out darker. The bright-sky case was checked with a made-up picture, not a photograph.
 - Prints are still saved in sRGB.

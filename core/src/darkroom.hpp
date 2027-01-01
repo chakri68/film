@@ -65,6 +65,8 @@ class Darkroom {
   // Returns {width, height, negative, negativePixels, print, computed, milliseconds, ...}.
   // Has grain of the right strength for its pixel size, without drawing single grains.
   // A draft samples the print model more coarsely, for use while a control is moving.
+  // Sizes up to kMovingEdge and larger ones are kept apart, so a sharp print does not slow the next move of a control.
+  static constexpr int kMovingEdge = 1024;
   Json render(const Json& recipe, int longEdge, bool draft = false);
 
   // What happened at one spot of the print, x and y from 0 to 1, averaged over 5 x 5 preview pixels and
@@ -86,11 +88,14 @@ class Darkroom {
   const std::vector<uint8_t>& referencePixels() const { return job_.pixels; }  // RGBA
   const std::vector<float>& referenceDyes() const { return job_.dyes; }
   const GrainModel& grain() const { return grain_; }
-  void setPreviewGrain(bool on) { previewGrain_ = on, negativeKey_ = pixelsKey_ = ""; }  // on unless a smooth print is wanted
+  void setPreviewGrain(bool on) {
+    previewGrain_ = on;
+    for (Preview& v : previews_) v.negativeKey = v.pixelsKey = "";
+  }  // on unless a smooth print is wanted
 
-  const std::vector<uint8_t>& pixels() const { return pixels_; }  // RGBA
-  const std::vector<float>& layers() const { return preview_.layers; }
-  const std::vector<float>& negative() const { return negative_; }
+  const std::vector<uint8_t>& pixels() const { return previews_[shown_].pixels; }  // RGBA
+  const std::vector<float>& layers() const { return previews_[shown_].light.layers; }
+  const std::vector<float>& negative() const { return previews_[shown_].negative; }
   const Engine& engine() const { return engine_; }
   const Decoded& decoded() const { return decoded_; }
 
@@ -100,6 +105,12 @@ class Darkroom {
     int width = 0, height = 0;
     std::vector<float> layers;
     double addedEnergy = 0, outsideShare = 0;
+  };
+  struct Preview {
+    Light light;
+    std::string coarseKey, negativeKey, pixelsKey, negativePixels;
+    std::vector<float> coarse, negative;
+    std::vector<uint8_t> pixels;  // RGBA
   };
   struct Job {
     FrameJob frame;
@@ -118,15 +129,14 @@ class Darkroom {
   std::shared_ptr<const SpectralLight> spectral_;  // built with the first photograph; tile helpers never need it
   Decoded decoded_;
   Scene scene_;
-  std::string sceneId_, extensionKey_, negativeKey_, transformKey_, fineTransformKey_, pixelsKey_, negativePixels_;
+  std::string sceneId_, extensionKey_, transformKey_, fineTransformKey_;
   std::vector<Extension> extension_;
-  Light preview_, full_;
+  Preview previews_[2];  // small, for moving controls, and sharp
+  bool shown_ = false;   // which of them was rendered last
+  Light full_;
   Job job_;
   bool previewGrain_ = true;
-  std::string coarseKey_;
-  std::vector<float> coarse_, negative_;
   PrintTransform transform_, fineTransform_;  // for previews and for reference jobs
-  std::vector<uint8_t> pixels_;
 };
 std::string fingerprint(const void* data, size_t bytes);  // 64-bit FNV-1a, for identity only
 }  // namespace darkroom

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyPress, type PointerEvent, type ReactNode } from "react";
 import { call, cancelGrain } from "./engine";
 import { recipeIn } from "./files";
 import { Inspector } from "./Inspector";
 import type { Manifest, Picture, Progress, RenderInfo, Reply, Spot } from "./protocol";
-import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, type FileFormat, type Recipe } from "./recipe";
+import { CLOSE_UP, CLOSE_UP_FRAME, ENGINE, freshRecipe, LONG_EDGE, SEED, SHARP_EDGE, type FileFormat, type Recipe } from "./recipe";
 import { DEVELOPMENT, differences, DISPLAY, fileNote, FORMAT_NOTES, FORMATS, HIGHLIGHTS, LIGHT, signed, sixth, stops, third } from "./settings";
 import { TestStrip } from "./TestStrip";
 
@@ -37,6 +37,18 @@ function remaining({ done, total, milliseconds }: Progress) {
   const seconds = (milliseconds / done) * (total - done) / 1000;
   return seconds > 90 ? `, about ${Math.round(seconds / 60)} min left` : `, about ${Math.max(5, Math.ceil(seconds / 5) * 5)} s left`;
 }
+// How many screen pixels one CSS pixel covers, and a reason to measure again when the window changes.
+function useScreen() {
+  const now = () => ({ dots: window.devicePixelRatio || 1, width: window.innerWidth, height: window.innerHeight });
+  const [screen, setScreen] = useState(now);
+  useEffect(() => {
+    let timer = 0;
+    const later = () => (window.clearTimeout(timer), (timer = window.setTimeout(() => setScreen(now()), 200)));
+    window.addEventListener("resize", later);
+    return () => (window.clearTimeout(timer), window.removeEventListener("resize", later));
+  }, []);
+  return screen;
+}
 const duration = (ms: number) => (ms > 90_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.max(5, Math.ceil(ms / 5000) * 5)} seconds`);
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e7) * 10} MB`;
 const percent = (p: Progress) => `${Math.floor((100 * p.done) / p.total)}%${remaining(p)}`;
@@ -69,11 +81,13 @@ export function App() {
   const closeUpCanvas = useRef<HTMLCanvasElement>(null);
   const keptCanvas = useRef<HTMLCanvasElement>(null);
   const keptCloseUpCanvas = useRef<HTMLCanvasElement>(null);
-  const closeUps = useRef<{ at?: [number, number]; pictures: Map<Recipe, Picture> }>({ pictures: new Map() }); // finished ones of the current spot
+  const closeUps = useRef<{ at?: [number, number]; width?: number; pictures: Map<Recipe, Picture> }>({ pictures: new Map() }); // finished ones of the current spot
   const gesture = useRef({ what: "", at: 0, held: false });
   const [ready, setReady] = useState(false);
   const profiles = useRef<Record<string, string>>({});
   const canvas = useRef<HTMLCanvasElement>(null);
+  const screen = useScreen();
+  const sharpEdge = useRef(LONG_EDGE); // what the print on screen last needed
   const job = useRef<{ wanted?: { recipe: Recipe; draft: boolean }; busy: boolean }>({ busy: false });
   const settle = useRef<number>(undefined);
 
@@ -165,18 +179,40 @@ export function App() {
     if (kept) paint(keptCanvas.current, kept.picture);
   }, [kept]);
 
+  // Once settled, the print is drawn again with one pixel for each pixel of the screen, so nothing is stretched.
+  useEffect(() => {
+    const target = canvas.current;
+    if (!made || !target || closeUp || strip || exporting) return;
+    const box = target.getBoundingClientRect();
+    const needed = Math.round(Math.max(box.width, box.height) * screen.dots);
+    // Beside a kept print both have the same size, as grain looks different at another.
+    const edge = Math.min(SHARP_EDGE, kept ? Math.max(kept.picture.width, kept.picture.height) : needed);
+    if (edge <= Math.max(LONG_EDGE, target.width, target.height)) return;
+    sharpEdge.current = edge;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      const r = await call({ type: "render", recipe: made, longEdge: edge, draft: false });
+      if (current && !job.current.busy && r.picture) paint(target, r.picture);
+    }, 120); // a quick run of key presses stays quick
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [info, made, kept, closeUp, strip, inspecting, exporting, screen]);
+
   // Close-ups follow the settings: they restart once a change has settled. The current print comes first.
   useEffect(() => {
     if (!closeUp || !made || !info) return;
     let current = true;
-    const [w, h] = info.frame.map((side) => Math.min(CLOSE_UP, Math.floor(side * enlarged)));
+    const [w, h] = info.frame.map((side) => Math.min(Math.round(CLOSE_UP * Math.min(1.5, screen.dots)), Math.floor(side * enlarged)));
     const [x, y] = info.frame.map((side, i) => Math.round(closeUp[i] * side * enlarged - (i ? h : w) / 2));
-    if (closeUps.current.at !== closeUp) closeUps.current = { at: closeUp, pictures: new Map() };
+    if (closeUps.current.at !== closeUp || closeUps.current.width !== w) closeUps.current = { at: closeUp, width: w, pictures: new Map() };
     const { pictures } = closeUps.current;
     const prints = [{ recipe: made, target: closeUpCanvas.current, preview: canvas.current, report: setCloseUpState }];
     if (kept) prints.push({ recipe: kept.recipe, target: keptCloseUpCanvas.current, preview: keptCanvas.current, report: setKeptState });
     for (const { recipe, target, preview, report } of prints) {
       const finished = pictures.get(recipe);
+      if (target) target.style.width = `${w / screen.dots}px`; // never stretched
       report(finished ? "done" : { done: 0, total: 1, milliseconds: 0 });
       if (finished) paint(target, finished);
       else if (target && preview) {
@@ -206,7 +242,7 @@ export function App() {
       current = false;
       cancelGrain();
     };
-  }, [closeUp, made, kept]); // info always changes together with made
+  }, [closeUp, made, kept, screen.dots]); // info always changes together with made
   useEffect(() => {
     if ((!closeUp && !strip && !inspecting && !saving) || exporting) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && view({});
@@ -384,10 +420,13 @@ export function App() {
 
   return (
     <main>
-      <section className={inspecting ? "easel inspecting" : "easel"} aria-label="Print">
+      <section
+        className={inspecting ? "easel inspecting" : "easel"} aria-label="Print"
+        style={info && ({ "--shape": info.width / info.height, "--most": `${info.frame[0] / screen.dots}px` } as CSSProperties)}
+      >
         {strip && (
           <TestStrip
-            recipe={made} onProblem={setProblem}
+            recipe={made} longEdge={sharpEdge.current} onProblem={setProblem}
             onPick={(ev) => {
               view({});
               change({ ...recipe, print: { ...print, exposureEV: sixth(ev) } });

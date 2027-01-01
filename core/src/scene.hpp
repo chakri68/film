@@ -17,7 +17,7 @@ struct GainMap {
   std::vector<float> stops;              // added to the plain picture; 0 leaves it alone
   float offsetPlain = 0, offsetHdr = 0;  // recovered = (plain + offsetPlain) * 2^stops - offsetHdr
   float at(float x, float y) const;      // x and y from 0 to 1, read between samples
-  // Makes the typical gain none, so that only differences within the picture count and its exposure stays.
+  // Makes the gain of the least brightened tenth none, so that the exposure of plain places stays, even under a large bright sky.
   void balance();
 };
 // Upright scene-linear camera RGB. 1.0 in the brightest neutral channel is sensor white.

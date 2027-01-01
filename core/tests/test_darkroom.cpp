@@ -261,6 +261,12 @@ int main(int argc, char** argv) {
         CHECK(std::abs(lit.rgb[lamp + c] - ((plain.rgb[lamp + c] + 0.015f) * std::exp2(1.1f) - 0.015f)) < 1e-4);
       }
       CHECK(lit.clip == plain.clip);
+      // A bright sky over most of the frame must not darken the ground.
+      GainMap sky{80, 60, std::vector<float>(80 * 60, 2.0f), 0, 0};
+      for (int i = 80 * 45; i < 80 * 60; ++i) sky.stops[i] = 0.9f;
+      const Scene under = sceneFromPicture(flat.data(), W, H, Primaries::Srgb, sky);
+      const size_t ground = 3 * (220 * W + 20);
+      CHECK(std::abs(under.rgb[ground] - plain.rgb[ground]) < 1e-6 && std::abs(under.rgb[wall] - plain.rgb[wall] * std::exp2(1.1f)) < 1e-4);
       // What was recorded is never lowered, and the cap holds for recorded and estimated light together.
       for (double cap : {1.0, 3.0})
         for (auto& x : extendHighlights(lit, cap))
@@ -279,6 +285,19 @@ int main(int argc, char** argv) {
       const Json first = p.render(recipe(), 320);
       p.openPicture(flat.data(), W, H);
       CHECK(p.render(recipe(), 320)["printPixels"] != first["printPixels"]);
+    }
+    // --- a sharp print beside the small one: each keeps its own stages
+    {
+      Darkroom s(e);
+      std::vector<uint8_t> ramp(size_t(1500) * 1000 * 4, 255);
+      for (size_t i = 0; i < ramp.size(); i += 4) ramp[i] = uint8_t(i / 4 % 1500 / 8), ramp[i + 1] = 90, ramp[i + 2] = uint8_t(i / 4 / 1500 / 8);
+      s.openPicture(ramp.data(), 1500, 1000);
+      const Json small = s.render(recipe(), 1024), sharp = s.render(recipe(), 1400);
+      CHECK(small["width"] == 1024 && sharp["width"] == 1400 && s.pixels().size() == size_t(1400) * 933 * 4);
+      CHECK(small["negative"] == sharp["negative"] && small["print"] == sharp["print"], "the size is not part of a print's identity");
+      const Json again = s.render(recipe(), 1024);
+      CHECK(again["computed"].empty() && again["printPixels"] == small["printPixels"] && s.pixels().size() == size_t(1024) * 683 * 4);
+      CHECK(s.render(recipe(), 1400)["computed"].empty());
     }
     // --- the inspector agrees with the print it describes
     {

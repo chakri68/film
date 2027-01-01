@@ -50,9 +50,10 @@ float GainMap::at(float x, float y) const {
 void GainMap::balance() {
   if (stops.empty()) return;
   std::vector<float> sorted = stops;
-  std::nth_element(sorted.begin(), sorted.begin() + ptrdiff_t(sorted.size() / 2), sorted.end());
-  const float typical = sorted[sorted.size() / 2];
-  for (float& s : stops) s -= typical;
+  const auto low = sorted.begin() + ptrdiff_t(sorted.size() / 10);  // not the very least, which may be noise
+  std::nth_element(sorted.begin(), low, sorted.end());
+  const float least = *low;
+  for (float& s : stops) s -= least;
 }
 Scene sceneFromPicture(const uint8_t* rgba, int width, int height, Primaries primaries, GainMap gain) {
   if (!rgba || width < 16 || height < 16) throw std::runtime_error("The picture is too small.");

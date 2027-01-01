@@ -144,8 +144,9 @@ Json Darkroom::openPicture(const uint8_t* rgba, int width, int height, Primaries
 void Darkroom::setScene(Scene s, std::string id) {
   scene_ = std::move(s);
   sceneId_ = std::move(id);
-  extensionKey_ = negativeKey_ = pixelsKey_ = "";
-  preview_ = full_ = {};
+  extensionKey_ = "";
+  previews_[0] = previews_[1] = {};
+  full_ = {};
   job_ = {};
 }
 
@@ -260,12 +261,14 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
   const auto start = std::chrono::steady_clock::now();
-  Json computed = prepareLight(r, longEdge, preview_);
-  const int w = preview_.width, h = preview_.height;
+  shown_ = longEdge > kMovingEdge;
+  Preview& v = previews_[shown_];
+  Json computed = prepareLight(r, longEdge, v.light);
+  const int w = v.light.width, h = v.light.height;
   const std::string size = std::to_string(w) + "x" + std::to_string(h);
-  const std::vector<float>& layers = preview_.layers;
+  const std::vector<float>& layers = v.light.layers;
   const std::string identity = lightKey(sceneId_, r) + "|" + Json(r.exposureEV).dump() + "|" + r.process, negativeKey = identity + "|" + size + "|" + std::to_string(r.seed);
-  if (negativeKey != negativeKey_) {
+  if (negativeKey != v.negativeKey) {
     const Preset& preset = engine_.profiles().presets.at(r.process);
     constexpr int kSteps = 4096;
     std::array<std::vector<float>, 3> table;
@@ -283,11 +286,11 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
     std::array<std::vector<float>, 3> spread;
     if (previewGrain_) {
       const double pitch = gateMm(w, h)[0] * 1000 / w, lens = engine_.profiles().lensSigmaUm;
-      if (const std::string key = size + "|" + std::to_string(r.seed); key != coarseKey_) {
+      if (const std::string key = size + "|" + std::to_string(r.seed); key != v.coarseKey) {
         std::array<double, 3> sigma;
         for (int c = 0; c < 3; ++c) sigma[c] = std::hypot(lens, grain_.cloudSigma(c, "normal"));
-        coarse_ = coarseGrain(r.seed, w, h, pitch, sigma);
-        coarseKey_ = key;
+        v.coarse = coarseGrain(r.seed, w, h, pitch, sigma);
+        v.coarseKey = key;
       }
       constexpr int kEvery = 32;
       for (int c = 0; c < 3; ++c) {
@@ -303,17 +306,17 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
       }
     }
     const float gain = float(std::exp2(r.exposureEV));
-    negative_.resize(layers.size());
+    v.negative.resize(layers.size());
     for (size_t i = 0; i < layers.size(); i += 3)
       for (int c = 0; c < 3; ++c) {
         float t = (std::log10(std::max(layers[i + c] * gain, 1e-6f)) - lo[c]) * scaleT[c];
         t = std::clamp(t, 0.f, float(kSteps));
         int k = int(t);
-        negative_[i + c] = table[c][k] + (t - k) * (table[c][k + 1] - table[c][k]);
-        if (previewGrain_) negative_[i + c] = std::max(0.f, negative_[i + c] + spread[c][k] * coarse_[i + c]);
+        v.negative[i + c] = table[c][k] + (t - k) * (table[c][k + 1] - table[c][k]);
+        if (previewGrain_) v.negative[i + c] = std::max(0.f, v.negative[i + c] + spread[c][k] * v.coarse[i + c]);
       }
-    negativePixels_ = fingerprint(negative_.data(), negative_.size() * sizeof(float));
-    negativeKey_ = negativeKey;
+    v.negativePixels = fingerprint(v.negative.data(), v.negative.size() * sizeof(float));
+    v.negativeKey = negativeKey;
     computed.push_back("negative");
   }
   const std::string printSettings = Json({r.printEV, r.cmy}).dump(), mode = r.display == Display::Proof ? "proof" : "optimised";
@@ -322,22 +325,22 @@ Json Darkroom::render(const Json& recipe, int longEdge, bool draft) {
     transform_ = engine_.printTransform(r.printEV, r.cmy, r.display, r.process, draft ? 21 : 33);
     transformKey_ = transformKey;
   }
-  if (const std::string key = negativeKey + "|" + transformKey; key != pixelsKey_) {
-    pixels_.resize(size_t(w) * h * 4);
+  if (const std::string key = negativeKey + "|" + transformKey; key != v.pixelsKey) {
+    v.pixels.resize(size_t(w) * h * 4);
     for (size_t i = 0, n = size_t(w) * h; i < n; ++i) {
       float rgb[3];
-      transform_.apply(&negative_[3 * i], rgb);
-      for (int c = 0; c < 3; ++c) pixels_[4 * i + c] = uint8_t(rgb[c] * 255 + 0.5f);
-      pixels_[4 * i + 3] = 255;
+      transform_.apply(&v.negative[3 * i], rgb);
+      for (int c = 0; c < 3; ++c) v.pixels[4 * i + c] = uint8_t(rgb[c] * 255 + 0.5f);
+      v.pixels[4 * i + 3] = 255;
     }
-    pixelsKey_ = key;
+    v.pixelsKey = key;
     computed.push_back("print");
   }
   auto id = [](const std::string& s) { return fingerprint(s.data(), s.size()); };
   return {{"draft", draft}, {"width", w}, {"height", h}, {"gateMm", gateMm(scene_.width, scene_.height)}, {"frame", {scene_.width, scene_.height}},
-          {"negative", id(identity)}, {"negativePixels", negativePixels_}, {"print", id(identity + "|" + printSettings)},
-          {"printPixels", fingerprint(pixels_.data(), pixels_.size())}, {"computed", computed},
-          {"addedLight", preview_.addedEnergy}, {"outOfRangeShare", preview_.outsideShare},
+          {"negative", id(identity)}, {"negativePixels", v.negativePixels}, {"print", id(identity + "|" + printSettings)},
+          {"printPixels", fingerprint(v.pixels.data(), v.pixels.size())}, {"computed", computed},
+          {"addedLight", v.light.addedEnergy}, {"outOfRangeShare", v.light.outsideShare},
           {"milliseconds", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()}};
 }
 
@@ -370,14 +373,15 @@ Json Darkroom::inspect(const Json& recipe, int longEdge, double x, double y) {
   if (!scene_.width) throw std::runtime_error("Open a photograph first.");
   if (longEdge < 16) throw std::runtime_error("The print size is too small.");
   if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw std::runtime_error("The spot is outside the print.");
-  prepareLight(r, longEdge, preview_);
-  const int w = preview_.width, h = preview_.height, cx = std::min(int(x * w), w - 1), cy = std::min(int(y * h), h - 1);
+  Light& stage = previews_[longEdge > kMovingEdge].light;
+  prepareLight(r, longEdge, stage);
+  const int w = stage.width, h = stage.height, cx = std::min(int(x * w), w - 1), cy = std::min(int(y * h), h - 1);
   constexpr int kReach = 2;
   const int x0 = std::max(0, cx - kReach), x1 = std::min(w, cx + kReach + 1), y0 = std::max(0, cy - kReach), y1 = std::min(h, cy + kReach + 1);
   Vec3 light{};
   for (int j = y0; j < y1; ++j)
     for (int i = x0; i < x1; ++i)
-      for (int c = 0; c < 3; ++c) light[c] += preview_.layers[3 * (size_t(j) * w + i) + c] / double((x1 - x0) * (y1 - y0));
+      for (int c = 0; c < 3; ++c) light[c] += stage.layers[3 * (size_t(j) * w + i) + c] / double((x1 - x0) * (y1 - y0));
   // The same area in the photograph, for how much of it was clipped.
   const int sx0 = int(int64_t(x0) * scene_.width / w), sx1 = int(int64_t(x1) * scene_.width / w), sy0 = int(int64_t(y0) * scene_.height / h), sy1 = int(int64_t(y1) * scene_.height / h);
   size_t lost = 0;
